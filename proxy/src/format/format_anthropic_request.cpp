@@ -65,23 +65,17 @@ bool AnthropicCodec::parse_request(const json &in, ir::ChatRequest &out,
         }
     }
 
-    // Anthropic accepts only the user/assistant roles inside `messages`, and a
-    // tool_result block answers a call from an assistant turn, so it may only
-    // appear in a user message.  Reject the other combinations here with a
-    // clear error instead of letting the serializer quietly relabel the role to
-    // `user` and move the message's own blocks with it (audit 01-P-05).
+    // A tool_result block answers a tool_use from an assistant turn, so it may
+    // only appear in a user message.  Rejecting this combination keeps the
+    // serializer from relabelling the assistant turn to `user` and moving the
+    // message's own blocks behind the tool result (audit 01-P-05, second half:
+    // the role whitelist from the same finding is not applied).
     for (const auto &message : out.messages) {
-        if (message.role != "user" && message.role != "assistant") {
-            err = "Anthropic message role must be user or assistant, got \"" +
-                  message.role + "\"";
-            return false;
-        }
-        if (message.role == "assistant") {
-            for (const auto &block : message.content) {
-                if (block.kind == ContentKind::ToolResult) {
-                    err = "tool_result blocks are only valid in user messages";
-                    return false;
-                }
+        if (message.role != "assistant") continue;
+        for (const auto &block : message.content) {
+            if (block.kind == ContentKind::ToolResult) {
+                err = "tool_result blocks are only valid in user messages";
+                return false;
             }
         }
     }

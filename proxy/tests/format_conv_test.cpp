@@ -2075,34 +2075,68 @@ static void test_audit_p04_developer_role_system(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-05: malformed role / tool_result combinations are rejected, not guessed.
-static void test_audit_p05_malformed_tool_result(const CodecRegistry &reg) {
-    printf("--- 01-P-05 malformed Anthropic role/block combinations ---\n");
+// A Claude Code request against a custom model carries its environment block as
+// a `role:"system"` message inside `messages` (mid-conversation-system beta).
+// The parser accepts the roles the client sends, and the Anthropic target folds
+// system turns into the top-level `system` field.
+static void test_anthropic_mid_conversation_system_message(
+    const CodecRegistry &reg) {
+    printf("--- mid-conversation system message parses and folds ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     std::string err;
-    {
-        ir::ChatRequest req;
-        json body = json::parse(R"({"model":"m","max_tokens":10,"messages":[
+    ir::ChatRequest req;
+    json body = json::parse(R"({"model":"deepseek-v4.1-flash","max_tokens":64,
+        "messages":[
             {"role":"user","content":[{"type":"text","text":"hi"}]},
-            {"role":"assistant","content":[
-                {"type":"tool_result","tool_use_id":"t1","content":"r"}]}]})");
-        err.clear();
-        const bool parsed = anthropic.parse_request(body, req, err);
-        check(!parsed, "P-05: tool_result in an assistant message is rejected");
-        check(err == "tool_result blocks are only valid in user messages",
-              "P-05: the rejection names the tool_result rule");
+            {"role":"system","content":[
+                {"type":"text","text":"# Environment cwd=/home/redrocker"}]}]})");
+    err.clear();
+    const bool parsed = anthropic.parse_request(body, req, err);
+    check(parsed, "mid-conv system: a role:\"system\" message is accepted");
+    check(parsed && req.messages.size() == 2 &&
+              req.messages[0].role == "user" &&
+              req.messages[1].role == "system",
+          "mid-conv system: the system turn stays in messages");
+    if (parsed) {
+        const json out = anthropic.serialize_request(req);
+        check(json_string_at(out, "system").find("# Environment") !=
+                  std::string::npos,
+              "mid-conv system: the text reaches the top-level system field");
+        bool leaked = false;
+        for (const auto &message : json_array_at(out, "messages")) {
+            if (json_string_at(message, "role") == "system") leaked = true;
+        }
+        check(!leaked, "mid-conv system: no system role reaches the wire");
     }
     {
-        ir::ChatRequest req;
-        json body = json::parse(R"({"model":"m","max_tokens":10,"messages":[
+        // Roles are not whitelisted: a plain-text turn with an unusual role
+        // parses (the tool_result rule below is the only block-level guard).
+        ir::ChatRequest role_req;
+        json role_body = json::parse(R"({"model":"m","max_tokens":10,"messages":[
             {"role":"tool","content":[{"type":"text","text":"r"}]}]})");
         err.clear();
-        const bool parsed = anthropic.parse_request(body, req, err);
-        check(!parsed, "P-05: an unknown Anthropic role is rejected");
-        check(err ==
-                  "Anthropic message role must be user or assistant, got \"tool\"",
-              "P-05: the rejection names the offending role");
+        check(anthropic.parse_request(role_body, role_req, err),
+              "mid-conv system: an unusual role still parses");
     }
+}
+
+// 01-P-05 (second half, retained): a tool_result block answers a tool_use from
+// an assistant turn, so it may only appear in a user message.
+static void test_anthropic_tool_result_must_be_in_user_message(
+    const CodecRegistry &reg) {
+    printf("--- tool_result outside a user turn is rejected ---\n");
+    const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
+    std::string err;
+    ir::ChatRequest req;
+    json body = json::parse(R"({"model":"m","max_tokens":10,"messages":[
+        {"role":"user","content":[{"type":"text","text":"hi"}]},
+        {"role":"assistant","content":[
+            {"type":"tool_result","tool_use_id":"t1","content":"r"}]}]})");
+    err.clear();
+    const bool parsed = anthropic.parse_request(body, req, err);
+    check(!parsed, "tool_result in an assistant message is rejected");
+    check(err == "tool_result blocks are only valid in user messages",
+          "the rejection names the tool_result rule");
 }
 
 // 01-P-07: media from different tool results must not merge into one message.
@@ -2536,7 +2570,8 @@ static int self_test() {
     test_audit_p02_budget_to_effort(reg);
     test_audit_p03_effort_budget_ladder(reg);
     test_audit_p04_developer_role_system(reg);
-    test_audit_p05_malformed_tool_result(reg);
+    test_anthropic_mid_conversation_system_message(reg);
+    test_anthropic_tool_result_must_be_in_user_message(reg);
     test_audit_p07_tool_media_keeps_id(reg);
     test_audit_p08_max_tokens_field(reg);
     test_audit_p09_anthropic_input_schema(reg);
