@@ -2,11 +2,15 @@
 
 import logging
 
-from app.core.time import utc_now
+from app.core.time import billing_period, utc_now
+from app.db.proxy.billing_pending import (
+    prewarm_fx_dates_conn, prewarm_plan_account_fx_conn,
+)
 from app.db.proxy.common import (
     ACCOUNT_TYPES, ConflictError, _parse_iso_date, _subscription_date,
     is_subscription, json, spec, sqlite3, uuid,
 )
+from app.db.proxy.key_usage import usage_path
 
 
 log = logging.getLogger(__name__)
@@ -119,13 +123,31 @@ class ProxyAccountWriteMixin:
                       if raw_valid_from not in (None, "") else None)
         conn = self._connect()
         try:
+            now = utc_now()
+            if (is_subscription(account_type) and currency != "CNY"
+                    and not usage_path(subtype)):
+                raw_dates = (data.get("new_valid_froms") or []) if keys else []
+                anchors = []
+                if keys and type_spec.holds_keys:
+                    for idx in range(len(keys)):
+                        raw_d = raw_dates[idx] if idx < len(raw_dates) else None
+                        parsed_d = (_parse_iso_date(_subscription_date(raw_d))
+                                    if raw_d not in (None, "") else now.date())
+                        if parsed_d <= now.date():
+                            anchors.append(billing_period(
+                                now, parsed_d.day).start.date().isoformat())
+                elif type_spec.subscription_unit != "per_key":
+                    anchor_d = valid_from or now.date()
+                    if anchor_d <= now.date():
+                        anchors.append(billing_period(
+                            now, anchor_d.day).start.date().isoformat())
+                prewarm_fx_dates_conn(conn, currency, anchors)
             # The shared id is intentionally allocated by the application
             # because accounts, route sets and identities share one id space.
             # Serialize the read and every dependent insert as one write
             # transaction so concurrent creators cannot observe the same max.
             conn.execute("BEGIN IMMEDIATE")
             shared_id = self._next_shared_id(conn)
-            now = utc_now()
             start_date = (valid_from or now.date()).isoformat()
             if is_subscription(account_type):
                 contract_start = _subscription_date(data.get("valid_from"))
@@ -418,6 +440,31 @@ class ProxyAccountWriteMixin:
         anchor_day = None
         if "valid_from" in data and parsed_start is not None:
             anchor_day = parsed_start.day
+        now = utc_now()
+        units_changed = (
+            original_type != final_type or bool(data.get("keys_edited"))
+            or "valid_from" in data
+        )
+        if units_changed and (is_subscription(original_type)
+                              or is_subscription(final_type)):
+            extra_dates: list[str] = []
+            if is_subscription(final_type) and not usage_path(final_subtype):
+                if start:
+                    extra_dates.append(start)
+                if data.get("keys_edited") and final_spec.holds_keys:
+                    new_keys, _ = self._normalize_keys_and_labels(data)
+                    raw_new = data.get("new_valid_froms") or []
+                    for idx in range(len(new_keys)):
+                        raw_d = raw_new[idx] if idx < len(raw_new) else None
+                        extra_dates.append(
+                            _subscription_date(raw_d) if raw_d not in (None, "")
+                            else now.date().isoformat())
+                    for raw_d in (data.get("keep_valid_froms") or {}).values():
+                        if raw_d not in (None, ""):
+                            extra_dates.append(_subscription_date(raw_d))
+            prewarm_plan_account_fx_conn(
+                conn, real_id, now, extra_dates=extra_dates,
+                override_currency=currency)
         conn.execute(
             "UPDATE accounts SET name=?,valid_from=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
             "WHERE id=?", (name, start, real_id),
@@ -472,6 +519,9 @@ class ProxyAccountWriteMixin:
             else:
                 conn.execute("UPDATE route_sets SET name=?,enabled=1 WHERE id=?", (name, external_id))
             if data.get("keys_edited") and final_spec.holds_keys:
+                if is_subscription(original_type):
+                    from app.db.proxy.billing import materialize_period_charges_conn
+                    materialize_period_charges_conn(conn, now, current_only=True)
                 keep_ids = [int(value) for value in (data.get("keep_key_ids") or [])
                             if str(value).isdigit()]
                 keys, new_labels = self._normalize_keys_and_labels(data)
@@ -494,6 +544,14 @@ class ProxyAccountWriteMixin:
                 or (original_type != final_type and current_price is None)
             )
             if needs_event:
+                # The first rate event of a newly converted subscription starts
+                # on contract_start (matching create_account); later edits to an
+                # existing plan take effect from the next billing period.
+                effective_at = (
+                    contract_start
+                    if (original_type != final_type and current_price is None)
+                    else now.strftime("%Y-%m-%dT%H:%M:%SZ")
+                )
                 conn.execute(
                     "INSERT INTO billing_rate_events"
                     "(contract_id,recurring_price,effective_at,effective_rule) "
@@ -503,7 +561,10 @@ class ProxyAccountWriteMixin:
                     (original["contract_id"],
                      new_price if new_price is not None
                      else float(current_price or 0),
-                     utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")),
+                     effective_at),
                 )
+        if units_changed and is_subscription(final_type):
+            from app.db.proxy.billing import materialize_period_charges_conn
+            materialize_period_charges_conn(conn, now, current_only=True)
         conn.commit()
         return conn.total_changes > 0

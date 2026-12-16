@@ -37,6 +37,10 @@ from app.core.time import (
     parse_runtime_timestamp, utc_now,
 )
 from app.db.proxy.billing_export import ensure_billing_export_events_conn
+from app.db.proxy.billing_pending import (
+    prewarm_period_fx_rates_conn,
+    settle_pending_charges_conn,
+)
 from app.services import fx
 from app.services.billing_units import BillingUnit, BillingUnitResolver
 
@@ -233,54 +237,6 @@ def _normalized_charge(conn: sqlite3.Connection, price: float,
             resolution.source_date, True)
 
 
-def prewarm_period_fx_rates_conn(conn: sqlite3.Connection,
-                                 at: datetime | None = None,
-                                 *, agent: bool = False) -> None:
-    """Fetch missing period-start FX rows before a write transaction begins.
-
-    The caller owns the connection, but this helper must be called while it is
-    outside a transaction. The materializer itself only resolves stored rows.
-    """
-    moment = as_utc(at or utc_now()).replace(microsecond=0)
-    units = (BillingUnitResolver.agent_units(conn, at=moment)
-             if agent else BillingUnitResolver.proxy_units(conn, at=moment))
-    seen: set[tuple[str, str]] = set()
-    for unit in units:
-        if unit.currency == "CNY":
-            continue
-        if agent:
-            start_stamp = _current_period_start(moment, unit.anchor_day)
-        else:
-            period = resolve_unit_period(conn, unit, moment)
-            if period is None:
-                continue
-            start_stamp = format_utc(period[0])
-        target = start_stamp[:10]
-        if agent:
-            frozen = conn.execute(
-                "SELECT 1 FROM agent_subscription_period_charges "
-                "WHERE instance_id=? AND period_start=? AND is_finalized=1 LIMIT 1",
-                (unit.owner_id, start_stamp),
-            ).fetchone()
-        else:
-            frozen = conn.execute(
-                "SELECT 1 FROM billing_period_charges "
-                "WHERE contract_id=? AND credential_uuid IS ? AND period_start=? "
-                "AND finalized_at IS NOT NULL LIMIT 1",
-                (unit.contract_id, unit.credential_uuid, start_stamp),
-            ).fetchone()
-        if frozen is not None:
-            # A failed historical fetch may have frozen a nearest stored rate
-            # without creating an exact FX row. Never retry the network for a
-            # charge that is already a financial fact.
-            continue
-        key = (unit.currency, target)
-        if key in seen:
-            continue
-        seen.add(key)
-        fx.FxRateResolver.ensure(conn, unit.currency, "CNY", target)
-
-
 def _rate_from_table(conn: sqlite3.Connection, table: str, owner_column: str,
                      owner_id: int, start: str, as_of: str,
                      effective_column: str = "effective_at") -> float:
@@ -474,38 +430,41 @@ def materialize_period_charges_conn(conn: sqlite3.Connection,
     now = format_utc(moment)
     changed = 0
     period_starts: set[str] = set()
+    visited: set[tuple[int, str | None, str]] = set()
     for unit in BillingUnitResolver.proxy_units(conn, at=moment):
         period = resolve_unit_period(conn, unit, moment)
         if period is None:
             continue
-        if current_only:
-            period_starts.add(format_utc(period[0]))
-        else:
-            period_starts.add(_current_period_start(moment, unit.anchor_day))
+        start_stamp = (format_utc(period[0]) if current_only
+                       else _current_period_start(moment, unit.anchor_day))
+        period_starts.add(start_stamp)
+        visited.add((unit.owner_id, unit.credential_uuid, start_stamp))
         changed += _materialize_period_stream(
             conn, owner_id=unit.owner_id, anchor=unit.valid_from,
             currency=unit.currency,
             ends_at=BillingUnitResolver.end_stamp(unit), ends_on=None,
-            moment=moment,
-            now=now, rate_table="billing_rate_events",
+            moment=moment, now=now, rate_table="billing_rate_events",
             rate_owner_column="contract_id",
             charge_table="billing_period_charges",
             charge_owner_column="contract_id",
             credential_uuid=unit.credential_uuid,
-            current_only=current_only,
-            period=period if current_only else None)
+            current_only=current_only, period=period if current_only else None)
     changed += _finalize_period_stream(
         conn, "billing_period_charges", now, period_starts)
+    changed += settle_pending_charges_conn(
+        conn, moment, agent=False, normalize_fn=_normalized_charge,
+        skip_keys=visited)
     changed += ensure_billing_export_events_conn(conn)
     return changed
 
 
-def materialize_period_charges(db_path: str,
-                               at: datetime | None = None) -> int:
+def materialize_period_charges(db_path: str, at: datetime | None = None,
+                               *, respect_backoff: bool = False) -> int:
     """Create/update current charges idempotently and freeze closed periods."""
     conn = sqlite_runtime.connect(db_path, "billing_write")
     try:
-        prewarm_period_fx_rates_conn(conn, at, agent=False)
+        prewarm_period_fx_rates_conn(
+            conn, at, agent=False, respect_backoff=respect_backoff)
         with sqlite_runtime.transaction(conn, "immediate"):
             return materialize_period_charges_conn(conn, at, current_only=True)
     finally:
@@ -514,17 +473,18 @@ def materialize_period_charges(db_path: str,
 
 def materialize_agent_subscription_charges_conn(
         conn: sqlite3.Connection, at: datetime | None = None,
-        *, current_only: bool = True,
-        include_ended: bool = False) -> int:
+        *, current_only: bool = True, include_ended: bool = False) -> int:
     """Materialize directly-owned Agent charges on a caller-owned transaction."""
     moment = as_utc(at or utc_now()).replace(microsecond=0)
     now = moment.date().isoformat()
     changed = 0
     period_starts: set[str] = set()
+    visited: set[tuple[int, str]] = set()
     for unit in BillingUnitResolver.agent_units(
             conn, at=moment, include_ended=include_ended):
         current_start = _current_period_start(moment, unit.anchor_day)
         period_starts.add(current_start)
+        visited.add((unit.owner_id, current_start))
         changed += _attach_agent_charge_owner(
             conn, unit.owner_id, unit.account_id, current_start)
         changed += _materialize_period_stream(
@@ -536,31 +496,37 @@ def materialize_agent_subscription_charges_conn(
             charge_table="agent_subscription_period_charges",
             charge_owner_column="instance_id", credential_uuid=None,
             charge_subscription_id=unit.subscription_id,
-            charge_software_id=unit.account_id,
-            current_only=current_only)
+            charge_software_id=unit.account_id, current_only=current_only)
     changed += _finalize_period_stream(
         conn, "agent_subscription_period_charges", now, period_starts)
+    changed += settle_pending_charges_conn(
+        conn, moment, agent=True, normalize_fn=_normalized_charge,
+        skip_keys=visited)
     changed += ensure_billing_export_events_conn(conn)
     return changed
 
 
 def materialize_agent_subscription_charges(
-        db_path: str, at: datetime | None = None) -> int:
+        db_path: str, at: datetime | None = None,
+        *, respect_backoff: bool = False) -> int:
     """Materialize agent subscription instances with Plan's exact rules."""
     conn = sqlite_runtime.connect(db_path, "billing_write")
     try:
-        prewarm_period_fx_rates_conn(conn, at, agent=True)
+        prewarm_period_fx_rates_conn(
+            conn, at, agent=True, respect_backoff=respect_backoff)
         with sqlite_runtime.transaction(conn, "immediate"):
-            return materialize_agent_subscription_charges_conn(conn, at, current_only=True)
+            return materialize_agent_subscription_charges_conn(
+                conn, at, current_only=True)
     finally:
         conn.close()
 
 
-def materialize_all_period_charges(db_path: str,
-                                   at: datetime | None = None) -> int:
+def materialize_all_period_charges(db_path: str, at: datetime | None = None,
+                                   *, respect_backoff: bool = False) -> int:
     """Materialize proxy Plans and agent subscription instances."""
-    return (materialize_period_charges(db_path, at)
-            + materialize_agent_subscription_charges(db_path, at))
+    return (materialize_period_charges(db_path, at, respect_backoff=respect_backoff)
+            + materialize_agent_subscription_charges(
+                db_path, at, respect_backoff=respect_backoff))
 
 
 def _attach_agent_charge_owner(conn: sqlite3.Connection, instance_id: int,

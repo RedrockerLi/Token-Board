@@ -56,9 +56,16 @@ class ProxyAgentMixin(ProxySubscriptionMixin):
         config_json = _json_object(data.get("config", data.get("config_json")))
         conn = self._connect()
         try:
+            now_dt = utc_now()
+            sub_ids = data.get("subscription_ids") or []
+            if sub_ids:
+                from app.db.proxy.billing_pending import (
+                    prewarm_agent_subscriptions_fx_conn,
+                )
+                prewarm_agent_subscriptions_fx_conn(conn, sub_ids, now_dt)
             conn.execute("BEGIN IMMEDIATE")
             software_id = self._next_shared_id(conn)
-            now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
             conn.execute(
                 "INSERT INTO accounts(id,uuid,name,valid_from,account_kind) "
                 "VALUES(?,?,?,?, 'agent')",
@@ -82,11 +89,11 @@ class ProxyAgentMixin(ProxySubscriptionMixin):
                 (software_id,),
             )
             self._replace_bindings(conn, software_id,
-                                   data.get("subscription_ids") or [],
+                                   sub_ids,
                                    today=now[:10])
             from app.db.proxy.billing import materialize_agent_subscription_charges_conn
             materialize_agent_subscription_charges_conn(
-                conn, utc_now(), current_only=True)
+                conn, now_dt, current_only=True)
             conn.commit()
             return int(software_id)
         except sqlite3.IntegrityError as exc:
@@ -110,7 +117,22 @@ class ProxyAgentMixin(ProxySubscriptionMixin):
             if current is None:
                 return False
             fields, values = [], []
-            now = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+            now_dt = utc_now()
+            now = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+            if "subscription_ids" in data:
+                today = now[:10]
+                bound_ids = [r[0] for r in conn.execute(
+                    "SELECT subscription_id FROM agent_subscription_bindings "
+                    "WHERE software_id=? AND valid_from<=? "
+                    "AND (ends_on IS NULL OR ends_on>?)",
+                    (software_id, today, today),
+                ).fetchall()]
+                from app.db.proxy.billing_pending import (
+                    prewarm_agent_subscriptions_fx_conn,
+                )
+                prewarm_agent_subscriptions_fx_conn(
+                    conn, [*bound_ids, *(data.get("subscription_ids") or [])],
+                    now_dt)
             if "name" in data:
                 name = str(data.get("name") or "").strip()
                 if not name:
@@ -139,12 +161,14 @@ class ProxyAgentMixin(ProxySubscriptionMixin):
                 conn.execute("UPDATE agent_software SET " + ",".join(fields)
                              + " WHERE id=?", values)
             if "subscription_ids" in data:
+                from app.db.proxy.billing import materialize_agent_subscription_charges_conn
+                materialize_agent_subscription_charges_conn(
+                    conn, now_dt, current_only=True)
                 self._replace_bindings(conn, software_id,
                                        data.get("subscription_ids") or [],
                                        today=now[:10])
-                from app.db.proxy.billing import materialize_agent_subscription_charges_conn
                 materialize_agent_subscription_charges_conn(
-                    conn, utc_now(), current_only=True)
+                    conn, now_dt, current_only=True)
             conn.commit()
             return bool(fields or "subscription_ids" in data)
         except sqlite3.IntegrityError as exc:
@@ -171,6 +195,18 @@ class ProxyAgentMixin(ProxySubscriptionMixin):
             if row is None:
                 return False
             now_dt = utc_now()
+            today = now_dt.date().isoformat()
+            bound_ids = [r[0] for r in conn.execute(
+                "SELECT subscription_id FROM agent_subscription_bindings "
+                "WHERE software_id=? AND valid_from<=? "
+                "AND (ends_on IS NULL OR ends_on>?)",
+                (software_id, today, today),
+            ).fetchall()]
+            if bound_ids:
+                from app.db.proxy.billing_pending import (
+                    prewarm_agent_subscriptions_fx_conn,
+                )
+                prewarm_agent_subscriptions_fx_conn(conn, bound_ids, now_dt)
             from app.db.proxy.billing import materialize_agent_subscription_charges_conn
             materialize_agent_subscription_charges_conn(
                 conn, now_dt, current_only=True)

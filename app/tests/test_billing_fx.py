@@ -19,18 +19,23 @@ rate is never frozen as a financial fact):
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import threading
 from unittest import mock
 
 from app.core.time import utc_now
 from app.db.proxy.billing import (
+    materialize_all_period_charges,
     materialize_period_charges_conn,
     materialize_agent_subscription_charges,
     materialize_period_charges,
 )
+from app.db.proxy.billing_pending import reset_fx_retry_backoff
 from app.core import sqlite_runtime
 from app.db.proxy_db import ProxyDatabase
 from app.services import fx
+from app.services.billing_report import actual_cost
+from app.services.runtime_tasks import _periodic
 
 from app.tests.support import AppDatabaseTestCase, sqlite_connection
 
@@ -61,6 +66,10 @@ def _rates(conn, period_start: str) -> tuple:
 
 
 class BillingFxLockTest(AppDatabaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        reset_fx_retry_backoff()
+
     def _usd_plan(self, db, valid_from: str = "2026-07-15",
                   price: float = 10.0, account_type: str = "plan",
                   name: str = "usd-plan", keys: list[str] | None = None) -> int:
@@ -74,7 +83,9 @@ class BillingFxLockTest(AppDatabaseTestCase):
                 "base_url": "http://example.test", "upstream_keys": keys,
                 "new_valid_froms": [valid_from] * len(keys),
             })
-        account_id = db.create_account(data)
+        with mock.patch("app.services.fx.requests.get",
+                        side_effect=RuntimeError("offline")):
+            account_id = db.create_account(data)
         # create_account stamps effective_at with real wall-clock now, which
         # lies after the fixed timestamps these tests materialize at; move the
         # price event into the past so _rate() finds it (and a later
@@ -548,6 +559,338 @@ class BillingFxLockTest(AppDatabaseTestCase):
             with mock.patch("app.services.fx.requests.get") as get:
                 self.assertEqual(fx.ensure_rate(conn, date="1998-01-15"), 6.5)
                 get.assert_not_called()
+
+    def test_agent_binding_prewarms_fx_and_finalizes_immediately(self) -> None:
+        db = self.proxy_database()
+        today = utc_now().date().isoformat()
+        sub_id = db.create_agent_subscription({
+            "name": "Google AI Pro", "valid_from": today,
+            "monthly_price": 20, "currency": "USD",
+        })
+        software_id = db.create_agent_software({
+            "name": "AGY", "agent_kind": "antigravity",
+        })
+        payload = {"date": today, "rate": 6.7}
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=_FakeResponse(payload)) as get:
+            self.assertTrue(db.update_agent_software(
+                software_id, {"subscription_ids": [sub_id]}))
+        get.assert_called_once_with(
+            fx.FRANKFURTER_URL, timeout=3, params={"date": today})
+        with sqlite_connection(self.proxy_path) as conn:
+            row = conn.execute(
+                "SELECT recurring_charge,normalized_recurring_cost,"
+                "fx_rate_date,is_finalized,software_id "
+                "FROM agent_subscription_period_charges "
+                "WHERE subscription_id=?", (sub_id,),
+            ).fetchone()
+            self.assertEqual(row, (20.0, 134.0, today, 1, software_id))
+            event_count = conn.execute(
+                "SELECT COUNT(*) FROM billing_export_events "
+                "WHERE source_table='agent_subscription_period_charges' "
+                "AND account_id=?", (software_id,),
+            ).fetchone()[0]
+            self.assertEqual(event_count, 1)
+            costs = actual_cost(conn, now=utc_now())
+            self.assertAlmostEqual(costs["recurring_cost"], 134.0)
+
+    def test_plan_create_and_key_edit_prewarm_fx_and_materialize_immediately(self) -> None:
+        db = self.proxy_database()
+        today = utc_now().date().isoformat()
+        payload = {"date": today, "rate": 7.0}
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=_FakeResponse(payload)) as get:
+            account_id = db.create_account({
+                "name": "generic-usd-plan", "account_type": "plan",
+                "currency": "USD", "monthly_price": 10, "valid_from": today,
+                "base_url": "http://example.test",
+                "upstream_keys": ["sk-plan-first"],
+                "new_valid_froms": [today],
+            })
+        get.assert_called_once()
+        with sqlite_connection(self.proxy_path) as conn:
+            rows = conn.execute(
+                "SELECT recurring_charge,normalized_recurring_cost,"
+                "fx_rate_date,finalized_at FROM billing_period_charges "
+                "WHERE account_identity_id=?", (account_id,),
+            ).fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][:3], (10.0, 70.0, today))
+            self.assertIsNotNone(rows[0][3])
+
+        # Adding a second key via update_account materializes immediately, and
+        # uses the cached today rate without hitting the network again.
+        existing = next(a for a in db.get_accounts() if a["id"] == account_id)
+        keep_id = existing["keys"][0]["id"]
+        with mock.patch("app.services.fx.requests.get") as get_second:
+            self.assertTrue(db.update_account(account_id, {
+                "keys_edited": True,
+                "keep_key_ids": [keep_id],
+                "keep_valid_froms": {str(keep_id): today},
+                "upstream_keys": ["sk-plan-second"],
+                "new_valid_froms": [today],
+            }))
+        get_second.assert_not_called()
+        with sqlite_connection(self.proxy_path) as conn:
+            rows = conn.execute(
+                "SELECT normalized_recurring_cost,finalized_at "
+                "FROM billing_period_charges WHERE account_identity_id=?",
+                (account_id,),
+            ).fetchall()
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(all(r[0] == 70.0 and r[1] is not None for r in rows))
+
+        # Converting an API account to USD plan prewarms FX and bills immediately.
+        api_id = db.create_account({
+            "name": "api-to-plan", "account_type": "api",
+            "base_url": "http://example.test", "upstream_keys": ["sk-convert"],
+        })
+        with sqlite_connection(self.proxy_path) as conn:
+            conn.execute("DELETE FROM fx_rates")
+            conn.commit()
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=_FakeResponse(payload)) as get_convert:
+            self.assertTrue(db.update_account(api_id, {
+                "account_type": "plan", "currency": "USD",
+                "monthly_price": 15, "valid_from": today,
+            }))
+        get_convert.assert_called_once()
+        with sqlite_connection(self.proxy_path) as conn:
+            row = conn.execute(
+                "SELECT recurring_charge,normalized_recurring_cost,finalized_at "
+                "FROM billing_period_charges WHERE account_identity_id=?",
+                (api_id,),
+            ).fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[:2], (15.0, 105.0))
+            self.assertIsNotNone(row[2])
+
+    def test_delete_and_instance_edit_prewarm_fx_instead_of_spurious_409(self) -> None:
+        db = self.proxy_database()
+        db.update_plan_billing_config({"cancellation_mode": "immediate"})
+        today = utc_now().date().isoformat()
+        payload = {"date": today, "rate": 7.0}
+
+        # Create pending USD Plan and pending USD Agent subscription offline.
+        with mock.patch("app.services.fx.requests.get",
+                        side_effect=RuntimeError("offline")):
+            plan_id = db.create_account({
+                "name": "offline-plan", "account_type": "plan",
+                "currency": "USD", "monthly_price": 10, "valid_from": today,
+                "base_url": "http://example.test",
+                "upstream_keys": ["sk-offline-plan"],
+                "new_valid_froms": [today],
+            })
+            sub_id = db.create_agent_subscription({
+                "name": "offline-sub", "valid_from": today,
+                "monthly_price": 20, "currency": "USD",
+            })
+            db.create_agent_software({
+                "name": "offline-agent", "agent_kind": "codex",
+                "subscription_ids": [sub_id],
+            })
+
+        # Once network is back, deleting/editing prewarms FX and succeeds.
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=_FakeResponse(payload)):
+            plan_del = db.delete_account(plan_id, mode="immediate")
+            self.assertTrue(plan_del["ok"], plan_del)
+            inst_id = db.get_agent_subscription_instances(sub_id)[0]["id"]
+            self.assertTrue(db.update_agent_subscription(sub_id, {
+                "instances": [{
+                    "id": inst_id, "label": "updated",
+                    "valid_from": today, "monthly_price": 25,
+                }],
+            }))
+            sub_del = db.delete_agent_subscription(sub_id)
+            self.assertTrue(sub_del["ok"], sub_del)
+
+        with sqlite_connection(self.proxy_path) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM billing_period_charges "
+                "WHERE account_identity_id=? AND finalized_at IS NOT NULL",
+                (plan_id,),
+            ).fetchone()[0], 1)
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM agent_subscription_period_charges "
+                "WHERE subscription_id=? AND is_finalized=1",
+                (sub_id,),
+            ).fetchone()[0], 1)
+
+    def test_pending_charges_settle_after_period_rollover(self) -> None:
+        db = self.proxy_database()
+        plan_id = self._usd_plan(db, valid_from="2026-07-15", price=10.0)
+        sub_id = db.create_agent_subscription({
+            "name": "rollover-agent-sub", "valid_from": "2026-07-15",
+            "monthly_price": 20.0, "currency": "USD",
+        })
+        with mock.patch("app.services.fx.requests.get",
+                        side_effect=RuntimeError("offline")):
+            software_id = db.create_agent_software({
+                "name": "rollover-agent", "agent_kind": "codex",
+                "subscription_ids": [sub_id],
+            })
+        with sqlite_connection(self.proxy_path) as conn:
+            conn.execute(
+                "UPDATE agent_subscription_bindings SET valid_from='2026-07-15' "
+                "WHERE subscription_id=? AND software_id=?",
+                (sub_id, software_id),
+            )
+            conn.execute("DELETE FROM billing_period_charges")
+            conn.execute("DELETE FROM agent_subscription_period_charges")
+            conn.commit()
+
+        july = datetime(2026, 7, 20, tzinfo=timezone.utc)
+        august = datetime(2026, 8, 20, tzinfo=timezone.utc)
+        with mock.patch("app.services.fx.requests.get",
+                        side_effect=RuntimeError("offline")):
+            materialize_all_period_charges(str(self.proxy_path), july)
+
+        def fake_fetch(_url, timeout=3, params=None):
+            rates = {"2026-07-15": 7.0, "2026-08-15": 7.2}
+            d = params["date"]
+            return _FakeResponse({"date": d, "rate": rates[d]})
+
+        with mock.patch("app.services.fx.requests.get", side_effect=fake_fetch):
+            materialize_all_period_charges(str(self.proxy_path), august)
+
+        with sqlite_connection(self.proxy_path) as conn:
+            plan_rows = conn.execute(
+                "SELECT period_start,normalized_recurring_cost,fx_rate_date,"
+                "finalized_at FROM billing_period_charges "
+                "WHERE account_identity_id=? ORDER BY period_start",
+                (plan_id,),
+            ).fetchall()
+            self.assertEqual(len(plan_rows), 2)
+            self.assertEqual(plan_rows[0][:3], ("2026-07-15T00:00:00Z", 70.0, "2026-07-15"))
+            self.assertIsNotNone(plan_rows[0][3])
+            self.assertEqual(plan_rows[1][:3], ("2026-08-15T00:00:00Z", 72.0, "2026-08-15"))
+            self.assertIsNotNone(plan_rows[1][3])
+
+            agent_rows = conn.execute(
+                "SELECT period_start,normalized_recurring_cost,fx_rate_date,"
+                "is_finalized FROM agent_subscription_period_charges "
+                "WHERE subscription_id=? ORDER BY period_start",
+                (sub_id,),
+            ).fetchall()
+            self.assertEqual(len(agent_rows), 2)
+            self.assertEqual(agent_rows[0], ("2026-07-15T00:00:00Z", 140.0, "2026-07-15", 1))
+            self.assertEqual(agent_rows[1], ("2026-08-15T00:00:00Z", 144.0, "2026-08-15", 1))
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM billing_export_events "
+                "WHERE account_id IN (?,?)", (plan_id, software_id),
+            ).fetchone()[0], 4)
+
+    def test_pending_charges_settle_after_unbind_software_delete_and_key_removal(self) -> None:
+        db = self.proxy_database()
+        today = utc_now().date().isoformat()
+        with mock.patch("app.services.fx.requests.get",
+                        side_effect=RuntimeError("offline")):
+            # 1) Agent subscription bound offline, then immediately unbound.
+            sub_unbind = db.create_agent_subscription({
+                "name": "unbind-sub", "valid_from": today,
+                "monthly_price": 20, "currency": "USD",
+            })
+            sw_unbind = db.create_agent_software({
+                "name": "unbind-agent", "agent_kind": "codex",
+                "subscription_ids": [sub_unbind],
+            })
+            self.assertTrue(db.update_agent_software(
+                sw_unbind, {"subscription_ids": []}))
+
+            # 2) Agent subscription bound offline, then software deleted.
+            sub_del_sw = db.create_agent_subscription({
+                "name": "del-sw-sub", "valid_from": today,
+                "monthly_price": 15, "currency": "USD",
+            })
+            sw_delete = db.create_agent_software({
+                "name": "delete-me-agent", "agent_kind": "codex",
+                "subscription_ids": [sub_del_sw],
+            })
+            self.assertTrue(db.delete_agent_software(sw_delete))
+
+            # 3) Plan account created offline, then its key removed via edit.
+            plan_id = db.create_account({
+                "name": "key-removed-plan", "account_type": "plan",
+                "currency": "USD", "monthly_price": 10, "valid_from": today,
+                "base_url": "http://example.test",
+                "upstream_keys": ["sk-removed-offline"],
+                "new_valid_froms": [today],
+            })
+            self.assertTrue(db.update_account(plan_id, {
+                "keys_edited": True, "keep_key_ids": [], "upstream_keys": [],
+            }))
+
+        stats_before = db.get_stats()
+        self.assertEqual(stats_before["billing_incomplete_count"], 3)
+        self.assertEqual(stats_before["billing_health"], "degraded")
+
+        # Network recovers: materialization settles and exports all 3 charges.
+        payload = {"date": today, "rate": 7.0}
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=_FakeResponse(payload)):
+            result = db.export_to_dashboard(str(self.dashboard_path), 0, 0)
+        self.assertEqual(result["billing_event_count"], 3)
+        stats_after = db.get_stats()
+        self.assertEqual(stats_after["billing_incomplete_count"], 0)
+        self.assertEqual(stats_after["billing_health"], "ok")
+        with sqlite_connection(self.dashboard_path) as conn:
+            costs = dict(conn.execute(
+                "SELECT id,actual_cost_micro_cny FROM users WHERE id IN (?,?,?)",
+                (sw_unbind, sw_delete, plan_id),
+            ).fetchall())
+        self.assertEqual(costs[sw_unbind], 140_000_000)
+        self.assertEqual(costs[sw_delete], 105_000_000)
+        self.assertEqual(costs[plan_id], 70_000_000)
+
+    def test_fx_retry_backoff_skips_hammering_missing_date_in_background_worker(self) -> None:
+        db = self.proxy_database()
+        self._usd_plan(db, valid_from="2026-07-15", price=10.0)
+        with sqlite_connection(self.proxy_path) as conn:
+            conn.execute("DELETE FROM billing_period_charges")
+            conn.commit()
+        # Upstream returns 200 with an earlier date (not the requested date).
+        mismatched = _FakeResponse({"date": "2026-07-14", "rate": 6.8})
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=mismatched) as get:
+            materialize_period_charges(
+                str(self.proxy_path), _at(), respect_backoff=True)
+            materialize_period_charges(
+                str(self.proxy_path), _at(), respect_backoff=True)
+            # Second periodic run within 60s must be skipped by backoff.
+            get.assert_called_once()
+        # Explicit (non-backoff) call still retries immediately and settles.
+        exact = _FakeResponse({"date": "2026-07-15", "rate": 7.0})
+        with mock.patch("app.services.fx.requests.get",
+                        return_value=exact) as get_exact:
+            materialize_period_charges(
+                str(self.proxy_path), _at(), respect_backoff=False)
+            get_exact.assert_called_once()
+        with sqlite_connection(self.proxy_path) as conn:
+            row = _rates(conn, "2026-07-15T00:00:00Z")
+            self.assertEqual(row[:3], (10.0, "USD", 70.0))
+            self.assertIsNotNone(row[4])
+
+    def test_periodic_worker_uses_backoff_on_failure_and_resets_on_success(self) -> None:
+        waits: list[float] = []
+        stop = threading.Event()
+        outcomes = [RuntimeError("dns"), RuntimeError("dns"), "ok"]
+
+        def fake_wait(timeout: float) -> bool:
+            waits.append(timeout)
+            if len(waits) >= 3:
+                stop.set()
+            return stop.is_set()
+
+        def action() -> None:
+            result = outcomes.pop(0)
+            if isinstance(result, Exception):
+                raise result
+
+        with mock.patch.object(stop, "wait", side_effect=fake_wait):
+            _periodic(stop, 3600, "fx-prewarm", action,
+                      retry_interval=60, max_retry_interval=300)
+        self.assertEqual(waits, [60, 120, 3600])
 
 
 if __name__ == "__main__":

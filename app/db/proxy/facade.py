@@ -89,12 +89,10 @@ class ProxyDatabase(
             ).fetchone()[0]
             incomplete = conn.execute(
                 "SELECT COUNT(*) FROM billing_period_charges "
-                "WHERE finalized_at IS NULL AND period_start<=? AND period_end>?",
-                (now.strftime("%Y-%m-%dT%H:%M:%SZ"),) * 2,
+                "WHERE finalized_at IS NULL",
             ).fetchone()[0] + conn.execute(
                 "SELECT COUNT(*) FROM agent_subscription_period_charges "
-                "WHERE is_finalized=0 AND period_start<=? AND period_end>?",
-                (now.strftime("%Y-%m-%dT%H:%M:%SZ"),) * 2,
+                "WHERE is_finalized=0",
             ).fetchone()[0]
             return {
                 "total_requests": usage["total_requests"],

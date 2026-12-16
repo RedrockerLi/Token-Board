@@ -29,17 +29,28 @@ def _set_health(health: dict, lock: threading.Lock, name: str,
 
 
 def _periodic(stop: threading.Event, interval: int, name: str, action,
-              health: dict | None = None, lock: threading.Lock | None = None) -> None:
+              health: dict | None = None, lock: threading.Lock | None = None,
+              *, retry_interval: int | None = None,
+              max_retry_interval: int | None = None) -> None:
     health = health if health is not None else {}
     lock = lock if lock is not None else threading.Lock()
+    failures = 0
     while not stop.is_set():
+        wait_seconds = interval
         try:
             action()
+            failures = 0
             _set_health(health, lock, name, "ok")
         except Exception:
+            failures += 1
             log.exception("background task failed: %s", name)
             _set_health(health, lock, name, "degraded", "action failed")
-        stop.wait(interval)
+            if retry_interval is not None:
+                cap = (max_retry_interval if max_retry_interval is not None
+                       else retry_interval)
+                wait_seconds = min(
+                    retry_interval * (2 ** min(failures - 1, 3)), cap)
+        stop.wait(wait_seconds)
     _set_health(health, lock, name, "stopped")
 
 

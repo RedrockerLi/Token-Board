@@ -167,16 +167,19 @@ class MaintenanceService:
                 conn.close()
 
         workers = [
-            ("fx-prewarm", 86400, prewarm_fx),
+            ("fx-prewarm", 3600, prewarm_fx,
+             {"retry_interval": 60, "max_retry_interval": 300}),
             ("billing-materializer", 60,
-             lambda: materialize_all_period_charges(self.db_path)),
+             lambda: materialize_all_period_charges(
+                 self.db_path, respect_backoff=True), {}),
             ("key-usage-poller", 300,
-             lambda: poll_usage_once(self.proxy_db)),
+             lambda: poll_usage_once(self.proxy_db), {}),
         ]
-        for name, interval, action in workers:
+        for name, interval, action, kwargs in workers:
             thread = threading.Thread(
                 target=_periodic,
                 args=(self.stop_event, interval, name, action, health, lock),
+                kwargs=kwargs,
                 daemon=True,
                 name=name,
             )

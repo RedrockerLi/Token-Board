@@ -34,6 +34,10 @@ class ProxyLifecycleMixin:
                 from app.db.proxy.billing import (
                     materialize_period_charges_conn, proxy_billing_ready,
                 )
+                from app.db.proxy.billing_pending import (
+                    prewarm_plan_account_fx_conn,
+                )
+                prewarm_plan_account_fx_conn(conn, real_id, now)
                 materialize_period_charges_conn(conn, now, current_only=True)
                 pending = (not proxy_billing_ready(conn, real_id, now) or
                            conn.execute(

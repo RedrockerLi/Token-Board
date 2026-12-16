@@ -4,6 +4,7 @@ from app.core.time import billing_period, utc_now
 from app.db.proxy.agent_subscription_helpers import (
     _iso_start, _number, _reject_legacy_agent_fields,
 )
+from app.db.proxy.billing_pending import prewarm_agent_subscriptions_fx_conn
 from app.db.proxy.common import (
     _billing_period_month, _next_month, _parse_iso_date, _period_start,
     date, datetime, sqlite3, uuid,
@@ -231,10 +232,14 @@ class ProxySubscriptionMixin:
                 raise ValueError("订阅已进入结束流程，不能新增实例")
             parsed = self._validate_instances(
                 {"instances": [data]}, parent["currency"], parent["valid_from"])[0]
+            now_dt = utc_now()
+            prewarm_agent_subscriptions_fx_conn(
+                conn, (subscription_id,), now_dt,
+                extra_dates=(parsed["valid_from"],))
             iid = self._insert_instances(conn, subscription_id, [parsed])[0]
             from app.db.proxy.billing import materialize_agent_subscription_charges_conn
             materialize_agent_subscription_charges_conn(
-                conn, utc_now(), current_only=True)
+                conn, now_dt, current_only=True)
             conn.commit()
             return iid
         except sqlite3.IntegrityError as exc:
@@ -263,6 +268,10 @@ class ProxySubscriptionMixin:
             if anchor is None:
                 raise ValueError("实例起始日必须是 YYYY-MM-DD")
             effective_on = billing_period(now_dt, anchor.day).end.date().isoformat()
+            extra = ((_iso_start(data.get("valid_from")),)
+                     if "valid_from" in data else ())
+            prewarm_agent_subscriptions_fx_conn(
+                conn, (int(row["subscription_id"]),), now_dt, extra_dates=extra)
             changed = self._update_instance_row(
                 conn, row, data, effective_on)
             if changed:
@@ -290,6 +299,8 @@ class ProxySubscriptionMixin:
             ).fetchone()
             if row is None:
                 return False
+            prewarm_agent_subscriptions_fx_conn(
+                conn, (int(row["subscription_id"]),), now_dt)
             if not self._ensure_subscription_current_charge(
                     conn, int(row["subscription_id"]), now_dt):
                 conn.rollback()
@@ -321,10 +332,17 @@ class ProxySubscriptionMixin:
             if current is None:
                 return False
             now_dt = utc_now()
-            if "instances" in data and not self._ensure_subscription_current_charge(
-                    conn, subscription_id, now_dt):
-                conn.rollback()
-                raise ValueError("当前计费周期汇率未能固化，更新已取消")
+            if "instances" in data:
+                parsed = self._validate_instances(
+                    {"instances": data["instances"]}, current["currency"],
+                    data.get("valid_from") or current["valid_from"])
+                prewarm_agent_subscriptions_fx_conn(
+                    conn, (subscription_id,), now_dt,
+                    extra_dates=[item["valid_from"] for item in parsed])
+                if not self._ensure_subscription_current_charge(
+                        conn, subscription_id, now_dt):
+                    conn.rollback()
+                    raise ValueError("当前计费周期汇率未能固化，更新已取消")
             fields, values = [], []
             if "name" in data:
                 name = str(data.get("name") or "").strip()
@@ -365,9 +383,6 @@ class ProxySubscriptionMixin:
                     (iid["id"], price, effective_on),
                 )
             if "instances" in data:
-                parsed = self._validate_instances(
-                    {"instances": data["instances"]}, current["currency"],
-                    data.get("valid_from") or current["valid_from"])
                 existing = {int(row["id"]): row for row in conn.execute(
                     "SELECT * FROM agent_subscription_instances "
                     "WHERE subscription_id=? AND (ends_on IS NULL OR ends_on>date('now'))",
@@ -417,6 +432,7 @@ class ProxySubscriptionMixin:
             ).fetchone()
             if row is None:
                 return False
+            prewarm_agent_subscriptions_fx_conn(conn, (subscription_id,), now_dt)
             if not self._ensure_subscription_current_charge(
                     conn, subscription_id, now_dt):
                 conn.rollback()

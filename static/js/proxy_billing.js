@@ -181,7 +181,13 @@ async function exportData() {
 
 function initBillingPage() {
     const el = document.getElementById('page-billing');
-    if (!el || el.dataset.initialized) return;
+    if (!el) return;
+    if (el.dataset.initialized) {
+        loadBillingStats();
+        loadTodayUpstreamTable();
+        loadDailyBillingChart();
+        return;
+    }
     el.dataset.initialized = '1';
 
     el.innerHTML = `
