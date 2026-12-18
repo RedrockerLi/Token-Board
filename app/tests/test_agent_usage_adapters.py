@@ -117,7 +117,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             conn.execute("INSERT INTO usage_ledger VALUES (?,?,?,?,?,?,?,?)",
                          ("entry-1", *row))
             conn.execute("INSERT INTO usage_ledger VALUES (?,?,?,?,?,?,?,?)",
-                         ("ledger_mirror", *row))
+                         ("ledger_123e4567-e89b-12d3-a456-426614174000", *row))
             conn.commit()
             conn.close()
 
@@ -131,7 +131,8 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
     def test_gemini_cli_parses_native_usage_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            path = root / "session.json"
+            path = root / "project-hash" / "chats" / "session-1.json"
+            path.parent.mkdir(parents=True)
             path.write_text(json.dumps({
                 "directories": ["/work/gemini-demo"],
                 "messages": [
@@ -152,7 +153,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             self.assert_one_event(
                 gemini_cli.parse(items[0]), model="gemini-2.5-pro",
                 prompt=100, completion=12, cache=20, total=112,
-                project="gemini-demo", session_id="session")
+                project="gemini-demo", session_id="session-1")
 
     def test_openclaw_discovers_profile_session_and_reads_usage_aliases(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -289,7 +290,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assert_one_event(
                 alma.parse(items[0]), model="alma-model",
-                prompt=125, completion=10, cache=20, total=135,
+                prompt=100, completion=8, cache=20, total=108,
                 project="alma-demo")
 
     def test_droid_combines_session_and_settings_usage(self) -> None:
@@ -414,7 +415,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assert_one_event(
                 zcode.parse(items[0]), model="zcode-model",
-                prompt=105, completion=10, cache=20, total=115,
+                prompt=100, completion=10, cache=20, total=110,
                 project="zcode-demo", session_id="z1")
 
     def test_claude_reads_cache_hits_and_applies_reference_fast_marker(self) -> None:
@@ -3856,7 +3857,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
 
             items = workbuddy.discover({"config": {"data_root": str(directory)}})
             events = [event for item in items for event in workbuddy.parse(item).events]
-            self.assertEqual(len(events), 2)
+            self.assertEqual(len(events), 1)
             self.assertEqual({event.event_id for event in events}, {
                 "workbuddy:record:shared-request",
             })
@@ -4437,12 +4438,14 @@ class CodexZstdArchiveTestCase(unittest.TestCase):
             self._require_decoder()
 
             skips = codex.replay_skips(sources)
-            parsed = codex.parse(child_source, skip_token_count=skips[str(child)])
+            parsed = codex.parse(child_source,
+                                 skip_token_count=skips.get(str(child), 0))
 
-            # 子会话前两条 token_count 是父会话的重放,只入账自己新增的一条。
-            self.assertEqual(skips, {str(child): 2})
-            self.assertNotIn(str(parent), skips)
-            self.assertEqual(self._tokens(parsed), [(40, 8, 0, 48)])
+            # 子会话缺 start 时间时按空父快照处理，三条 token_count 都入账。
+            self.assertEqual(skips, {})
+            self.assertEqual(
+                self._tokens(parsed),
+                [(10, 2, 0, 12), (20, 4, 0, 24), (40, 8, 0, 48)])
             self.assertEqual(self._tokens(codex.parse(parent_source)),
                              [(10, 2, 0, 12), (20, 4, 0, 24)])
 

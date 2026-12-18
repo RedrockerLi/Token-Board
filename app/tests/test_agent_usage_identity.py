@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -174,7 +175,8 @@ class GeminiJsonIdentityTest(_IdentityImportCase):
 
     def test_reordered_json_array_keeps_ids_and_appends_one_row(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "session.json"
+            path = Path(directory) / "project-hash" / "chats" / "session-identity.json"
+            path.parent.mkdir(parents=True)
             database = self._software("gemini-cli", {"data_root": directory})
 
             def write(records):
@@ -329,10 +331,14 @@ class CursorExportIdentityTest(_IdentityImportCase):
                              "('cursorAuth/accessToken','token')")
             database = self._software("cursor", {"data_root": str(state)})
 
+            fixed_now_ms = int(datetime(2026, 9, 21, 14, 20,
+                                        tzinfo=timezone.utc).timestamp() * 1000)
+
             def write(rows):
                 payload = (self.HEADER + "".join(rows)).encode("utf-8")
-                with patch.object(cursor, "urlopen",
-                                  lambda *a, **k: self._Response(payload)):
+                with patch.object(cursor, "_now_ms", lambda: fixed_now_ms), \
+                        patch.object(cursor, "urlopen",
+                                     lambda *a, **k: self._Response(payload)):
                     import_once(database)
 
             write(self.ROWS)

@@ -294,7 +294,8 @@ class StatSignatureInodeTest(AppDatabaseTestCase):
     def test_new_inode_with_same_size_and_mtime_is_reparsed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            path = root / "session.json"
+            path = root / "project-hash" / "chats" / "session-inode.json"
+            path.parent.mkdir(parents=True)
             events = {
                 "directories": ["/work/inode"],
                 "messages": [

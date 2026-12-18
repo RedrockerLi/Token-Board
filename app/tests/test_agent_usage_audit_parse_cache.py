@@ -302,13 +302,14 @@ class DevinWALImportTest(AppDatabaseTestCase):
         self.assertTrue(not wal.exists() or wal.stat().st_size == 0,
                         "the fixture must be left without a pending WAL")
 
-        # The checkpointed database is cacheable and replay stays idempotent.
+        # Devin aggregates multiple stores, so its parse cache stays disabled;
+        # the checkpointed database still imports idempotently.
         self.assertEqual(import_once(database), 0)
         self.assertEqual(import_once(database), 0)
         self.assertEqual(self._request_rows(), expected)
         stats = parse_cache.stats()
-        self.assertEqual(stats["stores"], 1)
-        self.assertEqual(stats["hits"], 1)
+        self.assertEqual(stats["stores"], 0)
+        self.assertEqual(stats["hits"], 0)
 
 
 if __name__ == "__main__":
