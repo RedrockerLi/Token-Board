@@ -14,6 +14,10 @@ KIND = "qoder-cn"
 LABEL = "Qoder CN"
 DESCRIPTION = "Qoder CN 本地用量"
 DEFAULT_PATH = Path.home() / ".qoder-cn" / "projects"
+# Shares the Qoder implementation: the IDE SQLite store may keep new rows in
+# its WAL sidecar, so scan every pass and cache unchanged parses.
+ALWAYS_SCAN = True
+PARSE_CACHE = True
 
 
 def discover(software: dict, stop_event=None) -> list[UsageSource]:

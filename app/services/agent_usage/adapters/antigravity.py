@@ -27,12 +27,191 @@ from .record_identity import assign_ordinals
 KIND = "antigravity"
 LABEL = "Antigravity"
 DEFAULT_PATH = Path.home() / ".gemini" / "antigravity"
+_DEFAULT_PATH_AT_IMPORT = DEFAULT_PATH
 ALWAYS_SCAN = True
 
 # steps.metadata 字段 3 的步骤来源枚举(与 RPC 的 CORTEX_STEP_SOURCE_* 对应):
 # 4 = 用户轮次,2 = 模型轮次,其余(系统/工具/未指定)只贡献时间戳。
 STEP_SOURCE_USER = 4
 STEP_SOURCE_MODEL = 2
+
+
+def _default_antigravity_root() -> Path:
+    """官方默认根:重定向 HOME 时跟随当前 home,显式补丁 DEFAULT_PATH 时尊重补丁。"""
+    if DEFAULT_PATH != _DEFAULT_PATH_AT_IMPORT:
+        return DEFAULT_PATH
+    return Path.home() / ".gemini" / "antigravity"
+
+
+def _env_text(env, name: str) -> str:
+    value = env.get(name) if env is not None else None
+    return str(value).strip() if value is not None else ""
+
+
+def _absolute_path(value: str, home: Path) -> Path:
+    text = value.strip()
+    if text == "~":
+        path = home
+    elif text.startswith("~/") or text.startswith("~\\"):
+        path = home / text[2:]
+    else:
+        path = Path(text)
+    if not path.is_absolute():
+        return Path(os.path.abspath(str(path)))
+    return Path(os.path.normpath(str(path)))
+
+
+def _orca_config_dir(home=None, env=None, platform=None) -> Path:
+    home = Path.home() if home is None else Path(home)
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    override = _env_text(env, "ORCA_CONFIG_DIR")
+    if override:
+        return _absolute_path(override, home)
+    if platform == "darwin":
+        return home / "Library" / "Application Support" / "orca"
+    if platform == "win32":
+        appdata = _env_text(env, "APPDATA")
+        base = Path(appdata) if appdata else home / "AppData" / "Roaming"
+        return base / "orca"
+    xdg = _env_text(env, "XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else home / ".config"
+    return base / "orca"
+
+
+def _directory_entries(directory: Path, warnings: list[str] | None = None):
+    """ref antigravityEntries:ENOENT 返回 None;自动发现模式把读取错误记入 warnings。"""
+    try:
+        with os.scandir(directory) as iterator:
+            return list(iterator)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if warnings is None:
+            raise
+        warnings.append(f"antigravity: cannot read directory {directory}: {exc}")
+        return None
+
+
+def _entry_is_dir(entry) -> bool:
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def _entry_is_db_file(entry) -> bool:
+    if not entry.name.endswith(".db"):
+        return False
+    try:
+        return entry.is_file(follow_symlinks=False) or entry.is_symlink()
+    except OSError:
+        return False
+
+
+def _has_cascade_db(directory: Path, warnings: list[str] | None = None) -> bool:
+    entries = _directory_entries(directory, warnings)
+    return bool(entries) and any(_entry_is_db_file(entry) for entry in entries)
+
+
+def _acp_conversation_dirs(gemini_dir: Path, warnings: list[str] | None = None) -> list[Path]:
+    entries = _directory_entries(gemini_dir, warnings) or []
+    out = []
+    for entry in entries:
+        if not _entry_is_dir(entry):
+            continue
+        candidate = gemini_dir / entry.name / "conversations"
+        if _has_cascade_db(candidate, warnings):
+            out.append(candidate)
+    return out
+
+
+def _configured_antigravity_dirs(root: Path) -> list[Path]:
+    """解析配置的额外根:legacy .gemini 路径、conversations、root/conversations、ACP。"""
+    legacy = [
+        directory for directory in (
+            root / ".gemini" / "antigravity" / "conversations",
+            root / ".gemini" / "antigravity-cli" / "conversations",
+            root / ".gemini" / "antigravity-ide" / "conversations",
+        )
+        if _directory_entries(directory) is not None
+    ]
+    if legacy:
+        return legacy
+    if root.name == "conversations":
+        return [root] if _has_cascade_db(root) else []
+    direct = root / "conversations"
+    if _has_cascade_db(direct):
+        return [direct]
+    return _acp_conversation_dirs(root)
+
+
+def _t3_antigravity_db_dirs(home: Path | None = None, env=None):
+    env = os.environ if env is None else env
+    if _env_text(env, "VIBE_USAGE_ANTIGRAVITY_DIRS"):
+        return [], []
+    home = Path.home() if home is None else Path(home)
+    provider = home / ".t3" / "userdata" / "providers" / "antigravity"
+    warnings: list[str] = []
+    profiles = _directory_entries(provider, warnings) or []
+    out: list[Path] = []
+    for profile in profiles:
+        if not _entry_is_dir(profile):
+            continue
+        out.extend(_acp_conversation_dirs(provider / profile.name, warnings))
+    return out, warnings
+
+
+def _orca_has_conversation_db(directory: Path) -> bool:
+    try:
+        with os.scandir(directory) as iterator:
+            for entry in iterator:
+                if entry.name == "db.sqlite" or not entry.name.endswith(".db"):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=True):
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def _orca_child_dirs(directory: Path) -> list[Path]:
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return []
+    out = []
+    for entry in entries:
+        try:
+            is_link_or_dir = entry.is_dir(follow_symlinks=False) or entry.is_symlink()
+        except OSError:
+            is_link_or_dir = False
+        if not is_link_or_dir:
+            continue
+        path = directory / entry.name
+        try:
+            if path.is_dir():
+                out.append(path)
+        except OSError:
+            continue
+    return out
+
+
+def _orca_antigravity_conversation_dirs(home: Path | None = None, env=None,
+                                        platform=None) -> list[Path]:
+    env = os.environ if env is None else env
+    if _env_text(env, "VIBE_USAGE_ANTIGRAVITY_DIRS"):
+        return []
+    sessions = _orca_config_dir(home, env, platform) / "agy-sessions"
+    out = []
+    for session in _orca_child_dirs(sessions):
+        conversations = session / "conversations"
+        if _orca_has_conversation_db(conversations):
+            out.append(conversations)
+    return sorted(out, key=str)
 
 
 def _fields(buf: bytes) -> dict[int, list[tuple[int, object]]]:
@@ -208,8 +387,23 @@ def _row_index(value) -> int | None:
         return None
 
 
-def _read_usage_records(db: Path) -> list[dict]:
+def _available_tables(db: Path) -> set[str]:
+    """一次快照读取表名;缺表查询不再触发 sqlite_read_failure。"""
+    rows = sqlite_rows_snapshot(
+        db,
+        "SELECT name FROM sqlite_master WHERE type='table'",
+        raise_on_error=True,
+    )
+    return {str(row[0]).lower() for row in rows if row[0] is not None}
+
+
+def _read_usage_records(db: Path, *, strict: bool = False,
+                        tables: set[str] | None = None) -> list[dict]:
     """读取一个级联 .db 的全部 gen_metadata 用量记录(带表内 idx)。"""
+    if tables is None:
+        tables = _available_tables(db)
+    if "gen_metadata" not in tables and not strict:
+        return []
     rows = sqlite_rows_snapshot(
         db,
         "SELECT idx,hex(data) AS blob FROM gen_metadata ORDER BY idx",
@@ -230,7 +424,8 @@ def _read_usage_records(db: Path) -> list[dict]:
     return records
 
 
-def _read_step_rows(db: Path, *, strict: bool = False) -> dict:
+def _read_step_rows(db: Path, *, strict: bool = False,
+                    tables: set[str] | None = None) -> dict:
     """单遍扫描 steps 表,同时取回三件事:
 
       - usages:step 自带的用量(字段 9 + 字段 28 的重试条目);用量可以
@@ -241,11 +436,15 @@ def _read_step_rows(db: Path, *, strict: bool = False) -> dict:
 
     步骤来源见 STEP_SOURCE_* 常量;其余步骤只贡献时间戳。
     """
+    if tables is None:
+        tables = _available_tables(db)
+    if "steps" not in tables and not strict:
+        return {"usages": [], "timestamps": {}, "events": []}
     rows = sqlite_rows_snapshot(
         db,
         "SELECT idx,hex(metadata) AS blob FROM steps "
         "WHERE metadata IS NOT NULL ORDER BY idx",
-        raise_on_error=strict,
+        raise_on_error=True,
     )
     usages: list[dict] = []
     timestamps: dict[int, str] = {}
@@ -281,9 +480,14 @@ def _read_step_rows(db: Path, *, strict: bool = False) -> dict:
     return {"usages": usages, "timestamps": timestamps, "events": events}
 
 
-def _workspace(db: Path) -> str | None:
+def _workspace(db: Path, *, tables: set[str] | None = None) -> str | None:
+    if tables is None:
+        tables = _available_tables(db)
+    if "trajectory_metadata_blob" not in tables:
+        return None
     rows = sqlite_rows_snapshot(
         db, "SELECT hex(data) AS blob FROM trajectory_metadata_blob LIMIT 1",
+        raise_on_error=True,
     )
     if not rows:
         return None
@@ -293,6 +497,19 @@ def _workspace(db: Path) -> str | None:
         return _string(workspace, 1) if workspace else None
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
+
+
+def _db_has_usage(db: Path) -> bool:
+    """对应级联 .db 是否实际产出了 token 用量(拒绝缺可选表误判)。"""
+    if not db.is_file():
+        return False
+    try:
+        tables = _available_tables(db)
+        step_rows = _read_step_rows(db, strict=False, tables=tables)
+        records = _read_usage_records(db, strict=False, tables=tables)
+    except (OSError, sqlite3.Error):
+        return False
+    return bool(_merge_cascade_usage(records, step_rows["usages"]))
 
 
 def _conversation_dirs(root: Path) -> list[Path]:
@@ -317,76 +534,185 @@ def _conversation_dirs(root: Path) -> list[Path]:
     ]
 
 
+def _file_key(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
 def discover(software: dict, stop_event=None) -> list[UsageSource]:
     configured = config_value(software, "data_root", "path")
     fixture_dirs = os.environ.get("VIBE_USAGE_ANTIGRAVITY_DIRS", "").strip()
+    raw_dirs: list[tuple[Path, bool, bool]] = []
     if configured:
         root = Path(configured).expanduser()
         if root.is_file():
-            dirs = [(root.parent, True)]
+            raw_dirs = [(root.parent, True, True)]
         else:
-            dirs = [(directory, True) for directory in _conversation_dirs(root)]
+            raw_dirs = [(directory, True, True)
+                        for directory in _conversation_dirs(root)]
     elif fixture_dirs:
         # This hook names conversation directories themselves and is useful
         # for relocated stores and test fixtures.
-        dirs = [
-            (Path(value).expanduser(), False)
+        raw_dirs = [
+            (Path(value).expanduser(), False, False)
             for value in fixture_dirs.split(os.pathsep)
             if value.strip()
         ]
     else:
-        dirs = [(directory, False) for directory in _conversation_dirs(DEFAULT_PATH)]
+        raw_dirs = [(directory, False, False)
+                    for directory in _conversation_dirs(_default_antigravity_root())]
+
     extra_roots = configured_extra_roots(software, KIND)
-    discovery_warnings = []
+    discovery_warnings: list[str] = []
     for root in extra_roots:
-        extra_dirs = _conversation_dirs(root)
-        if not any(directory.is_dir() for directory in extra_dirs):
-            discovery_warnings.append(
-                f"antigravity: 额外数据根目录不可用，已保留上次同步状态: {root}"
-            )
-        dirs.extend((directory, True) for directory in extra_dirs)
-
-    # The same directory can be reached through overlapping roots. Preserve a
-    # strict flag when any route is explicitly configured so a broken DB cannot
-    # be mistaken for an empty default store.
-    directory_flags = {}
-    for directory, strict in dirs:
         try:
-            key = directory.resolve()
+            extra_dirs = _configured_antigravity_dirs(root)
         except OSError:
-            key = directory
-        directory_flags[key] = (directory, directory_flags.get(key, (None, False))[1] or strict)
-
-    sources = {}
-    for directory, strict in directory_flags.values():
-        for path in walk_files(directory, (".db", ".pb")):
-            if path.name in {"db.sqlite", "db.pb"}:
-                continue
-            # A plain SQLite cascade is the authoritative reader for the same
-            # conversation; do not fall back to the opaque legacy file when
-            # both formats are present.
-            if path.suffix == ".pb" and path.with_suffix(".db").is_file():
-                continue
-            try:
-                key = path.resolve()
-            except OSError:
-                key = path
-            item = source(
-                path,
-                conversations_dir=directory,
-                strict=strict,
-                legacy=path.suffix == ".pb",
+            discovery_warnings.append(
+                f"antigravity: 额外根目录读取失败，已保留上次同步状态: {root}"
             )
-            previous = sources.get(key)
-            if previous is None or (strict and not previous.context.get("strict")):
-                sources[key] = item
+            continue
+        if not extra_dirs:
+            discovery_warnings.append(
+                f"antigravity: 额外根目录不可用，已保留上次同步状态: {root}"
+            )
+        raw_dirs.extend((directory, True, True) for directory in extra_dirs)
     if discovery_warnings:
-        warning_path = extra_roots[0] if extra_roots else DEFAULT_PATH
+        warning_path = extra_roots[0] if extra_roots else _default_antigravity_root()
         return [source(
             warning_path,
             key="antigravity-discovery",
             discovery_warnings=tuple(dict.fromkeys(discovery_warnings)),
         )]
+
+    auto_warnings: list[str] = []
+    if not fixture_dirs:
+        home = Path.home()
+        t3_dirs, t3_warnings = _t3_antigravity_db_dirs(home)
+        auto_warnings.extend(t3_warnings)
+        raw_dirs.extend((directory, False, True) for directory in t3_dirs)
+        raw_dirs.extend(
+            (directory, False, True)
+            for directory in _orca_antigravity_conversation_dirs(home)
+        )
+
+    # The same directory can be reached through overlapping roots. Preserve a
+    # strict flag when any route is explicitly configured so a broken DB cannot
+    # be mistaken for an empty default store.
+    directory_flags = {}
+    for directory, strict, dedup in raw_dirs:
+        try:
+            key = directory.resolve()
+        except OSError:
+            key = directory
+        previous = directory_flags.get(key)
+        if previous is None:
+            directory_flags[key] = [directory, strict, dedup]
+        else:
+            previous[1] = previous[1] or strict
+            previous[2] = previous[2] or dedup
+
+    candidates = []
+    for key, (directory, strict, dedup) in directory_flags.items():
+        for path in sorted(walk_files(directory, (".db", ".pb")), key=str):
+            if path.name in {"db.sqlite", "db.pb"}:
+                continue
+            candidates.append({
+                "path": path,
+                "directory_key": key,
+                "strict": strict,
+                "dedup": dedup,
+                "legacy": path.suffix == ".pb",
+            })
+
+    # Cascade id dedup: extra roots (strict) and auto-discovered T3/Orca
+    # stores participate; the largest copy wins and a size tie keeps the
+    # first discovered route (official/fixture stores first).
+    dedup_ids = {
+        candidate["path"].stem
+        for candidate in candidates
+        if candidate["dedup"] and not candidate["legacy"]
+    }
+    selected_copies = {}
+    for candidate in candidates:
+        if candidate["legacy"]:
+            continue
+        cascade_id = candidate["path"].stem
+        if cascade_id not in dedup_ids:
+            continue
+        try:
+            size = candidate["path"].stat().st_size
+        except OSError:
+            size = 0
+        previous = selected_copies.get(cascade_id)
+        if previous is None or size > previous[0]:
+            selected_copies[cascade_id] = (size, _file_key(candidate["path"]))
+
+    filtered = []
+    for candidate in candidates:
+        if candidate["legacy"]:
+            filtered.append(candidate)
+            continue
+        cascade_id = candidate["path"].stem
+        if cascade_id in dedup_ids:
+            selected = selected_copies.get(cascade_id)
+            if selected is not None and selected[1] != _file_key(candidate["path"]):
+                continue
+        filtered.append(candidate)
+
+    db_paths_by_stem: dict[str, list[Path]] = {}
+    for candidate in filtered:
+        if candidate["legacy"]:
+            continue
+        db_paths_by_stem.setdefault(candidate["path"].stem, []).append(
+            candidate["path"])
+
+    usage_probe_cache: dict[Path, bool] = {}
+
+    def has_usage(path: Path) -> bool:
+        key = _file_key(path)
+        if key not in usage_probe_cache:
+            usage_probe_cache[key] = _db_has_usage(path)
+        return usage_probe_cache[key]
+
+    selected_candidates = []
+    seen_legacy_ids: set[str] = set()
+    for candidate in filtered:
+        if candidate["legacy"]:
+            # A legacy .pb is suppressed only when the corresponding cascade's
+            # .db actually produced usage; an empty .db must not hide it.
+            cascade_id = candidate["path"].stem
+            if any(has_usage(path)
+                   for path in db_paths_by_stem.get(cascade_id, ())):
+                continue
+            if cascade_id in seen_legacy_ids:
+                continue
+            seen_legacy_ids.add(cascade_id)
+        selected_candidates.append(candidate)
+
+    sources = {}
+    auto_context = ({"auto_warnings": tuple(dict.fromkeys(auto_warnings))}
+                    if auto_warnings else {})
+    for candidate in selected_candidates:
+        path = candidate["path"]
+        key = _file_key(path)
+        directory = directory_flags[candidate["directory_key"]][0]
+        context = {
+            "conversations_dir": directory,
+            "strict": candidate["strict"],
+            "legacy": candidate["legacy"],
+            **auto_context,
+        }
+        if candidate["legacy"]:
+            context["db_candidates"] = tuple(
+                db_paths_by_stem.get(path.stem, ()))
+        item = source(path, **context)
+        previous = sources.get(key)
+        if previous is None or (
+                candidate["strict"] and not previous.context.get("strict")):
+            sources[key] = item
     return list(sources.values())
 
 
@@ -837,29 +1163,40 @@ def _parse_legacy(item: UsageSource, stop_event=None) -> ParseBatch:
     return batch(events, len(metadata), skipped=stopped)
 
 
-def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
+def _parse_item(item: UsageSource, stop_event=None) -> ParseBatch:
     discovery_warnings = tuple(item.context.get("discovery_warnings") or ())
     if discovery_warnings:
         return batch([], 0, skipped=True, warnings=discovery_warnings)
     if item.context.get("legacy"):
+        candidates = item.context.get("db_candidates")
+        if candidates is None:
+            sibling = item.path.with_suffix(".db")
+            candidates = (sibling,) if sibling.is_file() else ()
+        if any(_db_has_usage(Path(candidate)) for candidate in candidates):
+            return batch([], 0)
         return _parse_legacy(item, stop_event)
     db = item.path
     if not db.is_file():
         return batch([], 0)
     strict = bool(item.context.get("strict"))
     try:
-        # 一次 steps 扫描同时拿到:只落在 step 上的用量、
+        tables = _available_tables(db)
+        # steps 扫描同时拿到:只落在 step 上的用量、
         # gen_metadata 行缺失自带时间戳时的 idx → 时钟回退、会话事件。
-        step_rows = _read_step_rows(db, strict=strict)
-        records = _read_usage_records(db)
+        step_rows = _read_step_rows(db, strict=strict, tables=tables)
+        records = _read_usage_records(db, strict=strict, tables=tables)
+        workspace = _workspace(db, tables=tables)
     except (OSError, sqlite3.Error):
-        return batch(
-            [], 0, skipped=True,
-            warnings=(
-                "antigravity: 会话数据库读取失败，已保留上次同步状态。",
-            ),
-        )
-    workspace = _workspace(db)
+        if strict:
+            directory = item.context.get("conversations_dir") or db.parent
+            warning = (
+                f"antigravity: 额外根目录读取失败，已保留上次同步数据: {directory}"
+            )
+        else:
+            warning = (
+                f"antigravity: 会话数据库读取失败，已保留上次同步状态: {db}"
+            )
+        return batch([], 0, skipped=True, warnings=(warning,))
     merged = _merge_cascade_usage(records, step_rows["usages"])
     record_count = len(records) + len(step_rows["usages"])
     events = []
@@ -898,3 +1235,16 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
         if event:
             events.append(event)
     return batch(events, record_count)
+
+
+def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
+    result = _parse_item(item, stop_event)
+    auto_warnings = tuple(item.context.get("auto_warnings") or ())
+    if auto_warnings:
+        result = batch(
+            list(result.events),
+            result.record_count,
+            skipped=result.skipped,
+            warnings=tuple(result.warnings) + auto_warnings,
+        )
+    return result

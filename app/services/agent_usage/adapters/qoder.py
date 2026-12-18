@@ -6,12 +6,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+from urllib.parse import unquote, urlparse
 
 from ..common import (
     batch,
     config_value,
-    iter_jsonl,
     make_event,
     project_name,
     safe_int,
@@ -26,6 +26,12 @@ KIND = "qoder"
 LABEL = "Qoder"
 DESCRIPTION = "Qoder 本地用量"
 DEFAULT_PATH = Path.home() / ".qoder" / "projects"
+# Qoder keeps its IDE database open in WAL mode: new rows can land in the
+# -wal sidecar without changing the main local.db stat, so a cursor that only
+# compares that stat would skip them.  Scan every pass and let the parse cache
+# (whose fingerprint covers the sidecars) avoid reparsing unchanged sources.
+ALWAYS_SCAN = True
+PARSE_CACHE = True
 
 ROUTING_TIERS = {"auto", "ultimate", "performance", "efficient", "lite"}
 DEFAULT_MODEL = "qoder-agent"
@@ -119,12 +125,42 @@ def discover_qoder(software: dict, edition: str = "qoder", stop_event=None) -> l
     projects_dir = get_qoder_projects_dir(edition, software)
     if projects_dir.is_dir():
         for path in walk_files(projects_dir, (".jsonl",)):
-            sources.append(source(path, context={"edition": edition, "source_type": "transcript"}))
+            sources.append(source(path, edition=edition, source_type="transcript"))
 
     db_path = get_qoder_db_path(edition)
     if db_path.is_file():
-        sources.append(source(db_path, context={"edition": edition, "source_type": "ide_db"}))
+        sources.append(source(db_path, edition=edition, source_type="ide_db"))
     return sources
+
+
+def _row_text(row: Any, column: str) -> str:
+    if column not in row.keys():
+        return ""
+    value = row[column]
+    return "" if value is None else str(value).strip()
+
+
+def _ide_project(row: Any) -> str:
+    """Project name from a chat_session row.
+
+    ``project_uri`` is usually a ``file://`` URL whose path component is
+    percent-encoded (``file:///work/My%20Project``), so parse and decode it
+    before taking the basename.  ``project_name`` is the display-name fallback;
+    ``'.'`` is Qoder's "no project" sentinel.
+    """
+    uri = _row_text(row, "projectUri")
+    if uri:
+        if uri.startswith("file://"):
+            try:
+                decoded_path = unquote(urlparse(uri).path)
+            except (TypeError, ValueError):
+                decoded_path = ""
+            if decoded_path:
+                return project_name(decoded_path)
+        else:
+            return project_name(uri)
+    name = _row_text(row, "projectName")
+    return name if name and name != "." else "unknown"
 
 
 def _parse_ide_db(item: UsageSource, edition: str, stop_event=None) -> ParseBatch:
@@ -215,14 +251,7 @@ def _parse_ide_db(item: UsageSource, edition: str, stop_event=None) -> ParseBatc
         model = normalize_qoder_model(model_key)
 
         # Project resolution
-        project_uri = str(row["projectUri"]).strip() if "projectUri" in row.keys() and row["projectUri"] else ""
-        project = "unknown"
-        if project_uri:
-            project = project_name(project_uri)
-        else:
-            p_name = str(row["projectName"]).strip() if "projectName" in row.keys() and row["projectName"] else ""
-            if p_name and p_name != ".":
-                project = p_name
+        project = _ide_project(row)
 
         session_id = str(row["sessionId"] or "unknown")
         row_id = str(row["id"] or f"{session_id}:{created}")
@@ -245,16 +274,35 @@ def _parse_ide_db(item: UsageSource, edition: str, stop_event=None) -> ParseBatc
     return batch(events, len(rows))
 
 
+def _transcript_records(path: Path) -> Iterator[tuple[int, dict]]:
+    """Yield transcript JSON objects with their one-based physical line number.
+
+    Same contract as ``common.iter_jsonl``, except that read failures propagate:
+    the shared helper swallows ``OSError``, which would turn an unreadable or
+    half-written transcript into an empty success and let the importer advance
+    its cursor past records that were never read.
+    """
+    with path.open("r", encoding="utf-8", errors="replace") as source:
+        for line_no, raw in enumerate(source, 1):
+            if not raw.strip():
+                continue
+            try:
+                value = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(value, dict):
+                yield line_no, value
+
+
 def _parse_transcripts(item: UsageSource, edition: str, stop_event=None) -> ParseBatch:
     kind = QODER_CONFIG[edition]["kind"]
     fallback_session = item.path.stem
     # One assistant message spans several lines; keep the last usage-bearing record per message id
     usage_by_message: dict[str, dict] = {}
     count = 0
-    project_fallback = project_name(item.path.parent.name)
 
     try:
-        for line_no, record in iter_jsonl(item.path):
+        for line_no, record in _transcript_records(item.path):
             count = line_no
             if stop_event is not None and stop_event.is_set():
                 break
@@ -269,8 +317,10 @@ def _parse_transcripts(item: UsageSource, edition: str, stop_event=None) -> Pars
                 continue
 
             session_id = str(record.get("sessionId") or record.get("session_id") or fallback_session)
+            # A record without cwd has no project; the directory slug must not
+            # leak in as a fabricated project name.
             cwd = record.get("cwd")
-            project = project_name(cwd, project_fallback) if cwd else project_fallback
+            project = project_name(cwd) if isinstance(cwd, str) else "unknown"
             message = record.get("message")
             if not isinstance(message, dict):
                 continue

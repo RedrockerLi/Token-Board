@@ -38,7 +38,6 @@ from ..common import (
     estimated_latency_ms,
     event_id_for,
     make_event,
-    project_name,
     safe_int,
     source,
     timestamp,
@@ -62,6 +61,7 @@ CODEX_HOME = Path.home() / ".codex"
 DEFAULT_PATH = CODEX_HOME
 SERVICE_TIER_ATTRIBUTION_START = datetime(2026, 8, 31, tzinfo=timezone.utc)
 ALWAYS_SCAN = True
+ZSTD_SUFFIX = ".zst"
 
 
 def _service_tier(value: object) -> str | None:
@@ -82,6 +82,58 @@ def _decorate_model(model: str, service_tier: str | None,
     if parsed < SERVICE_TIER_ATTRIBUTION_START:
         return model
     return f"{model}-{service_tier}"
+
+
+_GIT_REPOSITORY_RE = re.compile(r"([^/]+/[^/]+?)(?:\.git)?$")
+
+
+def _extract_project(meta: dict) -> str:
+    """Project from a canonical session_meta, matching the reference parser.
+
+    ``git.repository_url`` wins and becomes ``org/repo`` (without ``.git``);
+    otherwise the basename of ``cwd`` is used.  Windows and POSIX separators
+    both count as path boundaries.
+    """
+    git = meta.get("git")
+    if isinstance(git, dict):
+        repository_url = git.get("repository_url")
+        if isinstance(repository_url, str) and repository_url:
+            candidate = repository_url
+            # SCP-style remotes (git@host:org/repo.git) have no URL scheme;
+            # reduce them to the path before matching the repo tail.
+            if "://" not in candidate and ":" in candidate \
+                    and "/" in candidate:
+                _, _, tail = candidate.partition(":")
+                if tail:
+                    candidate = tail
+            match = _GIT_REPOSITORY_RE.search(candidate)
+            if match:
+                return match.group(1)
+    cwd = meta.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        name = re.split(r"[\\/]", cwd)[-1]
+        if name:
+            return name
+    return "unknown"
+
+
+def _configured_extra_home(software: dict) -> Path | None:
+    value = (
+        config_value(software, "codex_extra_home", "extra_codex_home",
+                     "extra_data_root")
+        or os.environ.get("VIBE_USAGE_CODEX_EXTRA_HOME")
+        or os.environ.get("CODEX_EXTRA_HOME")
+    )
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    path = Path(text).expanduser()
+    try:
+        return path.resolve()
+    except OSError:
+        return path
 
 
 def _is_codex_home(path: Path) -> bool:
@@ -145,11 +197,9 @@ def _roots(software: dict) -> list[Path]:
                  else root]
     else:
         homes = [Path(os.environ.get("CODEX_HOME", str(CODEX_HOME))).expanduser()]
-    extra = config_value(
-        software, "codex_extra_home", "extra_codex_home", "extra_data_root",
-    ) or os.environ.get("VIBE_USAGE_CODEX_EXTRA_HOME") or os.environ.get("CODEX_EXTRA_HOME")
-    if extra:
-        homes.extend(_homes_for_root(Path(extra)))
+    extra = _configured_extra_home(software)
+    if extra is not None:
+        homes.extend(_homes_for_root(extra))
     for root in configured_extra_roots(software, KIND):
         homes.extend(_homes_for_root(root))
     unique_homes = []
@@ -207,6 +257,18 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
     candidates = {}
     seen = set()
     discovery_warnings = []
+    extra_home = _configured_extra_home(software)
+    if extra_home is not None and not _is_codex_home(extra_home):
+        # 配置的额外 Codex Home 不可用:与参考实现一致,整轮跳过并保留游标,
+        # 不能只忽略它而把主 Home 的结果当作完整同步。
+        return [source(
+            extra_home,
+            key="codex-discovery",
+            discovery_warnings=(
+                f"codex: 额外 Codex Home 不可用，已跳过本次 Codex 同步: "
+                f"{extra_home}",
+            ),
+        )]
     configured_extra = configured_extra_roots(software, KIND)
     for extra in configured_extra:
         if not _homes_for_root(extra):
@@ -228,6 +290,13 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
             for path in paths:
                 if stop_event is not None and stop_event.is_set():
                     break
+                if path.name.endswith(".jsonl.zst"):
+                    # Codex 在压缩/还原期间会短暂同时留下明文与压缩副本,并在
+                    # 两者并存时优先读明文;同一目录下跳过压缩兄弟。
+                    plain_sibling = path.with_name(
+                        path.name[:-len(ZSTD_SUFFIX)])
+                    if plain_sibling.is_file():
+                        continue
                 try:
                     key = path.resolve()
                 except OSError:
@@ -261,9 +330,6 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
         )]
     out.extend(discover_cindy(software, KIND))
     return out
-
-
-ZSTD_SUFFIX = ".zst"
 
 
 def _open(path: Path):
@@ -544,7 +610,8 @@ def parse(item: UsageSource, stop_event=None, *, skip_token_count: int = 0, **_)
         return batch([], 0, skipped=True, warnings=discovery_warnings)
     events = []
     session_id = None
-    project = None
+    project = "unknown"
+    canonical_session_meta_seen = False
     model = "codex"
     service_tier = None
     previous_cumulative = None
@@ -591,16 +658,19 @@ def parse(item: UsageSource, stop_event=None, *, skip_token_count: int = 0, **_)
                         and _is_task_started(payload))):
                 pending_usage_mirror = None
             if record.get("type") == "session_meta":
-                session_id = payload.get("id") or payload.get("session_id") or session_id
-                project = payload.get("project") or payload.get("cwd") or payload.get("workdir") or project
-                if not project and isinstance(payload.get("git"), dict):
-                    project = payload["git"].get("repository_url")
+                # 只有首个 canonical session_meta 定义会话归属;fork/sub-agent
+                # 文件后面复制的父 session_meta 绝不覆盖子会话身份与项目。
+                if not canonical_session_meta_seen:
+                    canonical_session_meta_seen = True
+                    session_id = (
+                        payload.get("id") or payload.get("session_id")
+                        or session_id)
+                    project = _extract_project(payload)
             elif record.get("type") == "turn_context":
                 if isinstance(payload.get("model"), str) and payload["model"].strip():
                     model = payload["model"].strip()
                 if "service_tier" in payload:
                     service_tier = _service_tier(payload.get("service_tier"))
-                project = payload.get("project") or payload.get("cwd") or payload.get("workdir") or project
             elif record.get("type") == "event_msg" and payload.get("type") == "thread_settings_applied":
                 settings = payload.get("thread_settings")
                 if isinstance(settings, dict):
@@ -715,7 +785,7 @@ def parse(item: UsageSource, stop_event=None, *, skip_token_count: int = 0, **_)
                 cached_input_tokens=usage.get("cached_input_tokens", usage.get("cache_read_input_tokens", 0)),
                 reasoning_output_tokens=usage.get("reasoning_output_tokens", 0),
                 total_tokens=usage.get("total_tokens"),
-                project=project_name(project), session_id=str(session_id or _session_id_from_path(item.path)),
+                project=project, session_id=str(session_id or _session_id_from_path(item.path)),
                 input_includes_cache=True,
             )
             if event is not None:
