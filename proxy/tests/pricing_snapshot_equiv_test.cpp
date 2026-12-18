@@ -59,7 +59,7 @@ const Case CASES[] = {
     {"usd-fx-older",       "usd-model",   1000,    0,       0,       kAug5_08},
     {"usd-no-fx",          "usd-model",   1000,    0,       0,       kAug1_08},
     // Only a later GBP rate exists: an event does not borrow a rate stamped
-    // after its own usage instant, so it stays unrated.
+    // after its own usage instant, so it stays pending awaiting FX.
     {"fx-after-requested", "gbp-model",   1000,    0,       0,       kAug1_08},
     {"cny-fx-ignored",     "slot-model",  100,     0,       100,     kAug6_1230},
     {"zero-tokens",        "gpt-4o",      0,       0,       0,       kAug6_10_30},
@@ -151,7 +151,10 @@ int main(int argc, char **argv) {
                          : (text && std::string(reinterpret_cast<const char *>(text)) ==
                                       "unrated"
                                 ? 0
-                                : -1);
+                                : (text && std::string(reinterpret_cast<const char *>(text)) ==
+                                             "pending"
+                                       ? 2
+                                       : -1));
         }
         sqlite3_finalize(st);
         return {cost, status};
@@ -162,18 +165,21 @@ int main(int argc, char **argv) {
         const auto [cost, status] = rated(c, n + 1);
         assert(!isnan(cost));
         const std::string label(c.label);
-        // Two distinct reasons to stay unrated: no pricing rule matches the
-        // model, or no rate is stamped on/before the usage instant.
-        const bool unrated = label == "no-match" ||
-                             label == "fx-after-requested";
+        // Two distinct reasons for zero cost: no pricing rule matches the
+        // model (unrated), or no rate is stamped on/before the usage instant
+        // (pending).
+        const int expected_status =
+            label == "no-match" ? 0 : (label == "fx-after-requested" ? 2 : 1);
+        const char *status_label =
+            status == 1 ? "rated" : (status == 0 ? "unrated" : "pending");
         // Report the case before judging it: stdout is block-buffered, so the
         // abort that follows a failing assert would otherwise swallow the whole
         // table and the failure would not name the case that broke.
         printf("  %-22s equivalent_cost=%.12g status=%s\n",
-               label.c_str(), cost, status == 1 ? "rated" : "unrated");
+               label.c_str(), cost, status_label);
         fflush(stdout);
-        assert(status == (unrated ? 0 : 1));
-        if (unrated) {
+        assert(status == expected_status);
+        if (expected_status != 1) {
             assert(cost == 0.0);
         }
         ++n;

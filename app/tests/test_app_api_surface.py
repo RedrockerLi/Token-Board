@@ -128,8 +128,9 @@ class AppApiSurfaceTest(AppDatabaseTestCase):
         pricing = self.client.get("/api/proxy/pricing").get_json()
         self.assertEqual(len(pricing), 1)
         self.assertTrue({
-            "id", "model_pattern", "input_price", "cache_read_price",
-            "output_price", "currency", "slots", "length_tiers",
+            "id", "model_pattern", "model_alias", "input_price",
+            "cache_read_price", "output_price", "currency", "slots",
+            "length_tiers",
         } <= pricing[0].keys())
 
         paged = self.client.get("/api/proxy/logs").get_json()

@@ -2035,16 +2035,19 @@ function bindPricingDragHandlers(tbody) {
 async function loadPricingTable() {
     const tbody = document.querySelector('#pricingTable tbody');
     if (!tbody) return;
-    tbody.innerHTML = '<tr><td colspan="7" class="td-loading">加载中...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="td-loading">加载中...</td></tr>';
     try {
         const pricing = await proxyApi('/api/proxy/pricing');
         _pricingCache = pricing;
         if (!pricing.length) {
-            tbody.innerHTML = '<tr><td colspan="7" class="td-empty">暂无定价</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="td-empty">暂无定价</td></tr>';
             return;
         }
         tbody.innerHTML = pricing.map((p, index) => {
             const sym = currencySymbol(p.currency);
+            const aliasCell = p.model_alias
+                ? `<code>${esc(p.model_alias)}</code>`
+                : '<span style="color:var(--color-text-tertiary);">—</span>';
             return `
             <tr class="pricing-row" data-pricing-id="${p.id}" aria-posinset="${index + 1}" aria-setsize="${pricing.length}" aria-grabbed="false">
                 <td class="pricing-order-cell">
@@ -2054,6 +2057,7 @@ async function loadPricingTable() {
                     </button>
                 </td>
                 <td><code>${esc(p.model_pattern)}</code></td>
+                <td>${aliasCell}</td>
                 <td>${sym}${p.input_price.toFixed(4)} / 1M tokens</td>
                 <td>${p.cache_read_price != null ? sym + p.cache_read_price.toFixed(4) + ' / 1M tokens' : '<span style="color:var(--color-text-tertiary);">同输入价</span>'}</td>
                 <td>${sym}${p.output_price.toFixed(4)} / 1M tokens</td>
@@ -2067,7 +2071,7 @@ async function loadPricingTable() {
         updatePricingOrderLabels(tbody);
         bindPricingDragHandlers(tbody);
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" class="td-error">加载失败: ${esc(err.message)}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="td-error">加载失败: ${esc(err.message)}</td></tr>`;
     }
 }
 
@@ -2093,6 +2097,7 @@ async function savePricing(e) {
     }
     const payload = {
         model_pattern: data.model_pattern,
+        model_alias: (data.model_alias || '').trim(),
         input_price: parseFloat(data.input_price),
         output_price: parseFloat(data.output_price),
         cache_read_price: cacheRead,
@@ -2123,11 +2128,28 @@ async function savePricing(e) {
     }
 }
 
+function openAddPricingModal() {
+    const form = document.querySelector('#pricingForm');
+    if (form) {
+        form.reset();
+        form.dataset.editId = '';
+        const submit = form.querySelector('[type=submit]');
+        if (submit) submit.textContent = '添加';
+    }
+    updatePricingSymbols();
+    const slotRows = document.getElementById('slotRows');
+    if (slotRows) slotRows.innerHTML = '';
+    const lengthTierRows = document.getElementById('lengthTierRows');
+    if (lengthTierRows) lengthTierRows.innerHTML = '';
+    openModal('pricingModal');
+}
+
 function editPricing(id) {
     const p = _pricingCache.find(x => x.id === id);
     if (!p) return;
     const form = document.querySelector('#pricingForm');
     form['model_pattern'].value = p.model_pattern;
+    if (form['model_alias']) form['model_alias'].value = p.model_alias || '';
     form['input_price'].value = p.input_price;
     form['output_price'].value = p.output_price;
     form['cache_read_price'].value = p.cache_read_price == null ? '' : p.cache_read_price;
@@ -2169,11 +2191,11 @@ function initPricingPage() {
         <div class="page-header">
             <h1 class="page-title">模型定价管理</h1>
             <p class="page-subtitle">配置模型基本价格（每百万 token，CNY 默认 / 可选 USD）</p>
-            <button class="btn btn--primary" onclick="openModal('pricingModal')">+ 添加定价</button>
+            <button class="btn btn--primary" onclick="openAddPricingModal()">+ 添加定价</button>
         </div>
         <div class="table-scroll">
             <table class="mgmt-table pricing-table" id="pricingTable" aria-describedby="pricingOrderHelp">
-                <thead><tr><th class="pricing-order-column">顺序</th><th>模型匹配</th><th>输入价格</th><th>缓存命中价格</th><th>输出价格</th><th>货币</th><th>操作</th></tr></thead>
+                <thead><tr><th class="pricing-order-column">顺序</th><th>模型匹配</th><th>重命名</th><th>输入价格</th><th>缓存命中价格</th><th>输出价格</th><th>货币</th><th>操作</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>
@@ -2186,6 +2208,7 @@ function initPricingPage() {
                 </div>
                 <form id="pricingForm" onsubmit="savePricing(event)" data-edit-id="">
                     <label>模型匹配模式 <input name="model_pattern" required placeholder="例如: deepseek-v4*"></label>
+                    <label>重命名为（可选） <input name="model_alias" placeholder="留空保持原模型名"></label>
                     <label><span>输入价格 (<span class="price-sym">¥</span>/1M tokens)</span> <input name="input_price" type="number" step="0.0001" required></label>
                     <label><span>缓存命中价格 (<span class="price-sym">¥</span>/1M tokens，可选)</span> <input name="cache_read_price" type="number" step="0.0001" placeholder="留空 = 与输入价格相同"></label>
                     <label><span>输出价格 (<span class="price-sym">¥</span>/1M tokens)</span> <input name="output_price" type="number" step="0.0001" required></label>

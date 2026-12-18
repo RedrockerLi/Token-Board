@@ -24,6 +24,7 @@ from pathlib import Path
 from app.core.time import format_utc, utc_now
 from app.db.proxy_db import ProxyDatabase
 from app.db.proxy.billing import materialize_all_period_charges
+from app.db.proxy.pricing import reprice_pending_fx_usage
 from app.services import fx
 from app.services.agent_usage.importer import import_once
 from app.services.key_usage import poll_usage_once
@@ -165,13 +166,20 @@ class MaintenanceService:
                         f"FX refresh failed: {type(failures[0]).__name__}: {failures[0]}")
             finally:
                 conn.close()
+            reprice_pending_fx_usage(self.db_path, respect_backoff=True)
+
+        def materialize_and_reprice() -> int:
+            return (
+                materialize_all_period_charges(
+                    self.db_path, respect_backoff=True)
+                + reprice_pending_fx_usage(
+                    self.db_path, respect_backoff=True)
+            )
 
         workers = [
             ("fx-prewarm", 3600, prewarm_fx,
              {"retry_interval": 60, "max_retry_interval": 300}),
-            ("billing-materializer", 60,
-             lambda: materialize_all_period_charges(
-                 self.db_path, respect_backoff=True), {}),
+            ("billing-materializer", 60, materialize_and_reprice, {}),
             ("key-usage-poller", 300,
              lambda: poll_usage_once(self.proxy_db), {}),
         ]

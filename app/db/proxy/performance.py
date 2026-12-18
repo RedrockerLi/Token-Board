@@ -273,6 +273,10 @@ class ProxyPerformanceMixin:
                 "SELECT COUNT(*) FROM agent_subscription_period_charges "
                 "WHERE is_finalized=0"
             ).fetchone()[0]
+            billing_incomplete += conn.execute(
+                "SELECT COUNT(*) FROM request_log "
+                "WHERE pricing_status='pending'"
+            ).fetchone()[0]
             sync_row = conn.execute(
                 "SELECT value FROM sync_state WHERE key='sync_health'"
             ).fetchone()

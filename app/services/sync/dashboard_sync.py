@@ -376,7 +376,8 @@ def _export_dashboard(token_board_db_path: str, target_path: str,
     billing_mark = proxy_db.get_billing_export_mark()
     billing_max_id = proxy_db.get_max_billing_event_id()
     export_result = proxy_db.export_to_dashboard(
-        target_path, mark, max_id, billing_mark, billing_max_id)
+        target_path, mark, max_id, billing_mark, billing_max_id,
+        return_effective_max=True)
 
     # Export only adds rows. Remove all-zero buckets from the local result so
     # the next upload does not publish failed/test model cards.
@@ -389,7 +390,7 @@ def _export_dashboard(token_board_db_path: str, target_path: str,
         "status": "ok",
         "record_count": export_result.get("record_count", 0),
         "dashboard_records": _count_dashboard_rows(target_path),
-        "max_id": max_id,
+        "max_id": export_result.get("max_id", max_id),
         "billing_max_id": export_result.get("billing_max_id", billing_max_id),
         "billing_event_count": export_result.get("billing_event_count", 0),
         "resolved_schema_dir": resolved_schema_dir,

@@ -4,13 +4,14 @@ proxy/import 用量都写同一种 `UsageEvent`。数据库在写入 `request_lo
 
 ## 定价模型
 
-`pricing_rules` 直接保存 pattern、显式 priority 和当前价格；不再有 `pricing_rates` 历史表或价格有效期。`model_pattern` 支持 `*` / `?` GLOB 通配，单位为每百万 tokens。
+`pricing_rules` 直接保存 pattern、可选重命名 `model_alias`、显式 priority 和当前价格；不再有 `pricing_rates` 历史表或价格有效期。`model_pattern` 支持 `*` / `?` GLOB 通配，单位为每百万 tokens。
 
+- `model_alias`: 可选归并显示名（入库自动 `trim`，空串转 `NULL`）；禁止设为 `'unknown'`（避免导出过滤丢数），全局兜底规则 `*` 禁止设置重命名
 - `input_price`:未命中缓存的输入单价
 - `output_price`:输出单价
 - `cache_read_price`:缓存命中的输入单价,缺省回落 `input_price`
 
-匹配按 `priority,id`。模型定价页通过拖放一次提交完整优先级顺序；改价原地更新当前规则，只影响之后写入的请求。
+匹配按 `priority,id` 选定唯一最高优先级规则。命中规则的 `model_alias` 非空时，写入触发器将 `request_log.model` 覆写为 `model_alias` 并把原名记入 `request_log.original_model`（仅实际改名时写入；命中的规则未设 `model_alias` 时按原名保存，不穿透下方规则）。模型定价页通过拖放一次提交完整优先级顺序；改价或改别名原地更新当前规则，只影响之后写入的请求。
 
 ### 输入长度条件档
 
@@ -45,14 +46,14 @@ proxy/import 用量都写同一种 `UsageEvent`。数据库在写入 `request_lo
 
 计费载体是 `request_log` 的**单列 `api_cost`**(0007 起 `cost` + `virtual_cost` 合并——api 账户记真实账单,plan 记虚拟口径,统一落这一列)。智能体用量同样进入 request log 以便导出，但订阅实际费用单独记录。
 
-- **所有新写入**(`pricing_status='pending'`):由 SQLite 触发器在 INSERT 时按该行 `requested_at` 当天的规则、该时刻命中的档位和该天可用汇率计算并固化 `equivalent_cost`；收据修复改写 token 的行由 `reprice_usage_event` 按同一口径重算那一行。
+- **所有新写入**(`pricing_status='pending'`):由 SQLite 触发器在 INSERT 时按 `priority,id` 选定唯一命中规则：先应用 `model_alias` 归并 `model`（与汇率可用性解耦），再按该行 `requested_at` 当天的规则、该时刻命中的档位和可用汇率计算并固化 `equivalent_cost`；若命中外币规则但当天及之前尚无 `fx_rates`，行不落入下方兜底规则而保持 `pricing_status='pending'`、金额为 0，由 `token-maintenance` 拉取汇率后与收据修复同走 `reprice_usage_event`（基于 `COALESCE(original_model, model)` 匹配回原规则，保持已固化的 `model`/`original_model` 不变）补算；没有任何规则匹配则标 `unrated`。
 - 代理、Agent 导入和 spool 重放都走同一触发器；`event_id` 只负责导入/重放幂等。
 
 V1.14 删除了模型定价历史和改价回溯路径,所以:
 
-- 改价、增删档位、调整优先级、改汇率,都不再重算历史 `request_log`。
-- 历史行的冻结金额在迁移时原样保留,此后保持冻结。
-- `request_log.api_cost` 是唯一可信的记账值,导出到 `dashboard.db` 时直接按它聚合。
+- 改价、改重命名、增删档位、调整优先级、改汇率,都不再重算历史 `request_log`。
+- 历史行的冻结金额和已写入模型名在迁移时原样保留,此后保持冻结。
+- `request_log.api_cost` 是唯一可信的记账值,导出到 `dashboard.db` 时直接按它聚合；导出前同步尝试补算 `pending` 行，若仍有 `pending` 行，连续导出高水位线会停在最早 `pending` 行之前，不会把未计价行按 ¥0 提前固化到存档。
 
 ## plan 账户与虚拟消费
 

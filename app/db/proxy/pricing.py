@@ -2,6 +2,78 @@
 
 import math
 
+from app.core import sqlite_runtime
+from app.db.proxy.billing_pending import ensure_fx_with_backoff
+
+
+def reprice_pending_fx_usage(db_path: str, *,
+                             respect_backoff: bool = False) -> int:
+    """Fetch missing FX rates for pending request_log rows and reprice them.
+
+    FX HTTP fetches run outside any SQLite write transaction so the database
+    write lock is never held across network I/O; the actual price computation
+    always delegates to SQLite's ``reprice_usage_event`` trigger.
+    """
+    conn = sqlite_runtime.connect(db_path, "billing_write")
+    try:
+        if conn.execute(
+            "SELECT 1 FROM request_log WHERE pricing_status='pending' LIMIT 1"
+        ).fetchone() is None:
+            return 0
+
+        pending_rows = conn.execute(
+            "SELECT date(r.requested_at) AS req_date,"
+            " (SELECT pr.currency FROM pricing_rules pr"
+            "  WHERE LOWER(COALESCE(r.original_model,r.model))"
+            "        GLOB LOWER(pr.model_pattern)"
+            "  ORDER BY pr.priority,pr.id LIMIT 1) AS rule_currency "
+            "FROM request_log r "
+            "WHERE r.pricing_status='pending'"
+        ).fetchall()
+
+        seen: set[tuple[str, str]] = set()
+        for row in pending_rows:
+            currency = row["rule_currency"]
+            req_date = row["req_date"]
+            if currency != "USD" or not req_date:
+                continue
+            key = (currency, str(req_date))
+            if key in seen:
+                continue
+            seen.add(key)
+            ensure_fx_with_backoff(
+                conn, currency, str(req_date),
+                respect_backoff=respect_backoff,
+            )
+
+        with sqlite_runtime.transaction(conn, "immediate"):
+            cursor = conn.execute(
+                "UPDATE request_log SET prompt_tokens=prompt_tokens "
+                "WHERE pricing_status='pending' AND ("
+                "  NOT EXISTS("
+                "    SELECT 1 FROM pricing_rules pr "
+                "    WHERE LOWER(COALESCE(request_log.original_model,request_log.model)) "
+                "          GLOB LOWER(pr.model_pattern)"
+                "  ) OR EXISTS("
+                "    SELECT 1 FROM pricing_rules pr "
+                "    WHERE pr.id=("
+                "      SELECT p0.id FROM pricing_rules p0 "
+                "      WHERE LOWER(COALESCE(request_log.original_model,request_log.model)) "
+                "            GLOB LOWER(p0.model_pattern) "
+                "      ORDER BY p0.priority,p0.id LIMIT 1"
+                "    ) AND (pr.currency='CNY' OR EXISTS("
+                "      SELECT 1 FROM fx_rates fx "
+                "      WHERE fx.base_currency=pr.currency "
+                "        AND fx.quote_currency='CNY' "
+                "        AND fx.date<=date(request_log.requested_at)"
+                "    ))"
+                "  )"
+                ")"
+            )
+            return max(cursor.rowcount, 0)
+    finally:
+        conn.close()
+
 
 
 class ProxyPricingMixin:
@@ -15,7 +87,7 @@ class ProxyPricingMixin:
         conn = self._connect()
         try:
             rows = conn.execute(
-                    "SELECT id,model_pattern,input_price,output_price,"
+                    "SELECT id,model_pattern,model_alias,input_price,output_price,"
                     "cache_read_price,currency FROM pricing_rules "
                     "ORDER BY priority,id"
                 ).fetchall()
@@ -33,6 +105,27 @@ class ProxyPricingMixin:
             return result
         finally:
             conn.close()
+
+    @staticmethod
+    def _normalize_model_alias(model_pattern: str, raw_alias) -> str | None:
+        """Trim and validate an optional canonical model alias."""
+        if raw_alias is None:
+            return None
+        if not isinstance(raw_alias, str):
+            raise TypeError("model_alias 必须是字符串")
+        alias = raw_alias.strip()
+        if not alias:
+            return None
+        if str(model_pattern or "").strip() == "*":
+            raise ValueError("全局兜底规则 '*' 不能设置模型重命名")
+        if alias.lower() == "unknown":
+            raise ValueError("模型重命名不能为 'unknown'")
+        return alias
+
+    def reprice_pending_fx_usage(self, *, respect_backoff: bool = False) -> int:
+        """Fetch missing FX rates for pending usage rows and reprice them."""
+        return reprice_pending_fx_usage(
+            self.db_path, respect_backoff=respect_backoff)
 
     @classmethod
     def _validate_length_tiers(cls, tiers) -> list[dict]:
@@ -112,6 +205,8 @@ class ProxyPricingMixin:
             currency = data.get("currency", "CNY")
             if currency not in ("CNY", "USD"):
                 raise ValueError("币种必须是 CNY / USD")
+            model_alias = self._normalize_model_alias(
+                data["model_pattern"], data.get("model_alias"))
             length_tiers = self._validate_length_tiers(
                 data["length_tiers"]) if "length_tiers" in data else []
             input_price = data["input_price"]
@@ -123,10 +218,10 @@ class ProxyPricingMixin:
             ).fetchone()[0]
             pid = conn.execute(
                 "INSERT INTO pricing_rules"
-                "(model_pattern,priority,input_price,cache_read_price,output_price,currency) "
-                "VALUES(?,?,?,?,?,?)",
-                (data["model_pattern"], priority, input_price, cache_read_price,
-                 data["output_price"], currency),
+                "(model_pattern,model_alias,priority,input_price,cache_read_price,output_price,currency) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (data["model_pattern"], model_alias, priority, input_price,
+                 cache_read_price, data["output_price"], currency),
             ).lastrowid
             self._insert_pricing_slots_for_rule(conn, pid, data.get("slots"))
             self._insert_pricing_length_tiers(conn, pid, length_tiers)
@@ -151,9 +246,19 @@ class ProxyPricingMixin:
                 length_tiers = self._validate_length_tiers(data["length_tiers"])
             fields = []
             values = []
+            effective_pattern = (data["model_pattern"]
+                                 if "model_pattern" in data
+                                 else current["model_pattern"])
             if "model_pattern" in data:
                 fields.append("model_pattern=?")
                 values.append(data["model_pattern"])
+            if "model_alias" in data:
+                fields.append("model_alias=?")
+                values.append(self._normalize_model_alias(
+                    effective_pattern, data["model_alias"]))
+            elif "model_pattern" in data:
+                self._normalize_model_alias(
+                    effective_pattern, current["model_alias"])
             for field in ("input_price", "cache_read_price", "output_price", "currency"):
                 if field in data:
                     fields.append(f"{field}=?")

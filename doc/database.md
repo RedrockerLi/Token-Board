@@ -14,7 +14,15 @@ Dashboard 的 V1 基础结构统一使用历史身份、`daily_usage` 和 `month
 
 以下章节记录 V0.19/V0.6 的旧表，供 transition 审计；新装不会创建这些实体表。
 
-## V2.12 当前增量
+## V2.13 当前增量
+
+V2.13 在 `pricing_rules` 新增可选列 `model_alias`，并在 `request_log` 新增可空列 `original_model`（历史行原样保留不改写），同时重建 `price_usage_event` 与 `reprice_usage_event`（基于 V2.11/V2.12 的 `requested_at` 计价时钟）：
+
+- 规则选定与汇率解耦：先按 `LOWER(model) GLOB LOWER(model_pattern) ORDER BY priority, id LIMIT 1` 选出唯一最高优先级规则。只要该规则设置了非空 `model_alias`，`price_usage_event` 立即将 `request_log.model` 覆写为 `model_alias`，并在实际改名时把原模型名存入 `original_model`（命中的规则未设 `model_alias` 时保持原名，不穿透下方规则）。
+- 缺汇率保持 `pending`：若命中规则为非 `CNY` 且 `requested_at` 当日及之前尚无 `<currency> → CNY` 汇率，不再跳过该规则去吃下方 `*` 兜底规则，而是保持 `pricing_status='pending'`、金额为 0，等待 `token-maintenance` 或导出前拉取汇率后经 `reprice_usage_event` 补算；仅在没有任何规则匹配时标 `unrated`。
+- `reprice_usage_event` 使用 `COALESCE(NEW.original_model, NEW.model)` 重新匹配 `pricing_rules` 并重算金额，但**保持写入时已固化的 `model` 与 `original_model` 不变**。
+
+## V2.12 历史增量
 
 V2.11 重建 `price_usage_event`，把计价时钟取为该行的 `requested_at`（代理行为请求时刻，智能体导入为事件发生时刻）；V2.12 新增 `reprice_usage_event`，供收据修复后按同一口径重算。价格口径与 V1.14 对齐：
 
@@ -167,7 +175,8 @@ Dashboard 存档不保留周期费用明细,冻结费用导出后只累加进 `u
 | 字段 | 说明 |
 |------|------|
 | `account_id` / `account_identity_id` / `local_key_id` | 实时请求可使用 `account_id`；删除后保留 `account_identity_id` 与 billing 快照；显示与消费报表都按 `COALESCE(account_identity_id, account_id)` JOIN `account_identities` 归属，删除或改名不改变历史金额 |
-| `model` | 实际调用的模型名(聚合账户为上游模型名) |
+| `model` | 实际调用的模型名（若命中的定价规则配置了 `model_alias`，写时已归并为别名） |
+| `original_model` | V2.13 起：仅当 `model_alias` 实际改写了 `model` 时保存原模型名，供 `reprice_usage_event` 重算匹配用（默认 `NULL`） |
 | `prompt_tokens` | 总输入,含缓存命中 |
 | `completion_tokens` | 输出 |
 | `cache_read_tokens` | 输入缓存命中部分 |
@@ -175,7 +184,7 @@ Dashboard 存档不保留周期费用明细,冻结费用导出后只累加进 `u
 | `api_cost` | `equivalent_cost` 的生成列(只读):api 账户 = 真实账单,plan/agent = 虚拟口径(买套餐省下的金额);由数据库触发器按当前配置固化 |
 | `upstream_key_id` | 实际转发用的上游密钥(0007 起)。无外键,密钥删除后保留 NULL |
 | `event_id` | 幂等键(0012):事件日志重放(COMMIT 结果不确定)时保证同一事件只记一行。代理写入时生成 32 位十六进制随机值，重放沿用 spool 中的同一值；journal 的终态 `[ProxyError]` 行带 `event_id=`，可直接定位该行 |
-| `pricing_status` | 新写入先为 `pending`；当前规则和汇率可用时写为 `rated`，否则写为 `unrated`；历史导入行可保留 `frozen` |
+| `pricing_status` | 新写入先为 `pending`；规则和汇率可用时写为 `rated`，无规则匹配写为 `unrated`，外币规则暂缺汇率保持 `pending` 等待补算；历史导入行可保留 `frozen` |
 | `ttft_ms` / `generation_ms` / `output_tps` | 首字节延迟、生成耗时、输出速度(token/s),0009 起 |
 | `upstream_ttft_ms` / `upstream_duration_ms` | 上游侧首字节延迟与总耗时 |
 | `attempt_count` / `fallback_count` | 本请求尝试的上游次数 / 回退次数(0010) |
@@ -188,17 +197,17 @@ Dashboard 存档不保留周期费用明细,冻结费用导出后只累加进 `u
 
 索引:`idx_rl_account`、`idx_rl_time`、`idx_rl_key`(upstream_key_id)、`idx_rl_ttft_time`(requested_at, ttft_ms)、`idx_request_log_event_id`(event_id,唯一)。
 
-计费触发器 `price_usage_event`(当前定义见 V2.11)与重算触发器 `reprice_usage_event`(V2.12)只处理 `pricing_status='pending'` 的行,按"`requested_at` 当天的当前定价 × 该时刻命中档位的倍率 × 该天可用汇率"计算并固化 `equivalent_cost`。代理和 Agent 导入共用这一条数据库计价路径；后者只对收据修复改回 pending 的那一行重算。公式:
+计费触发器 `price_usage_event`(V2.13)与重算触发器 `reprice_usage_event`(V2.13)只处理 `pricing_status='pending'` 的行,按"`requested_at` 当天的当前定价 × 该时刻命中档位的倍率 × 该天可用汇率"计算并固化 `equivalent_cost`。代理和 Agent 导入共用这一条数据库计价路径；后者在收据修复或补齐汇率后按 `COALESCE(original_model, model)` 重算单行金额。公式:
 
 ```
 api_cost = (miss/1e6) × input_price
          + (cache_read/1e6) × COALESCE(cache_read_price, input_price)
          + (completion/1e6) × output_price
          ,再乘以 `requested_at` 所在 UTC 分钟命中 pricing_slots 档位的 multiplier(无命中=1.0)
-         ;若当前定价的 currency='USD',再乘以 `requested_at` 当天最近一条 USD→CNY 汇率(缺失则 unrated)
+         ;若当前定价的 currency='USD',再乘以 `requested_at` 当天最近一条 USD→CNY 汇率(缺失则保持 pending 待补算)
 ```
 
-模型匹配是 `LOWER(model) GLOB LOWER(model_pattern) ORDER BY priority,id`,即第一条匹配生效,`reorder_pricing` 修改 `priority` 来改变匹配优先级。所有账户统一记 `equivalent_cost`(api = 真实账单,plan/agent = 虚拟口径)。`prompt_tokens + completion_tokens = 0` 的行只记日志、不计价。写时固化的含义与改价行为见 [billing-pricing.md](billing-pricing.md)。
+模型匹配是 `LOWER(COALESCE(original_model, model)) GLOB LOWER(model_pattern) ORDER BY priority,id`,即第一条匹配生效,`reorder_pricing` 修改 `priority` 来改变匹配优先级。所有账户统一记 `equivalent_cost`(api = 真实账单,plan/agent = 虚拟口径)。`prompt_tokens + completion_tokens = 0` 的行只记日志、不计价。写时固化的含义与改价行为见 [billing-pricing.md](billing-pricing.md)。
 
 清理规则:用量同步进度由 `sync_state.last_exported_log_id`、账单同步进度由
 `sync_state.last_exported_billing_event_id` 分别记录；账单事件本身不可变，不在财务事实表上写逐行 exported 标记。
@@ -222,7 +231,7 @@ key/value 表。`last_exported_log_id` 是最近一次**完整成功**事务导�
 
 ### pricing_rules 与 pricing_slots — 定价
 
-`pricing_rules` 每行一个 `model_pattern`(支持 `*` / `?` GLOB 通配),含当前 `input_price` / `output_price` / `cache_read_price`(缺省回落 input_price)与 `currency`(`CNY` / `USD`,默认 CNY),单位为原生币种 / 百万 tokens。`pricing_slots` 给每个定价挂若干"当日时段×倍率"档位,`start_minute` / `end_minute` 是 UTC+0 当日分钟 `[0,1439]`,end 独占,`start > end` 表示跨午夜。档位删除随定价 `ON DELETE CASCADE`。价格表只存当前值,改价只影响之后写入的请求与当月 plan 订阅。
+`pricing_rules` 每行一个 `model_pattern`(支持 `*` / `?` GLOB 通配)、可选 `model_alias`(归并重命名；空串转 NULL，禁止 `'unknown'`，全局兜底 `*` 禁止设置)、当前 `input_price` / `output_price` / `cache_read_price`(缺省回落 input_price)与 `currency`(`CNY` / `USD`,默认 CNY),单位为原生币种 / 百万 tokens。`pricing_slots` 给每个定价挂若干"当日时段×倍率"档位,`start_minute` / `end_minute` 是 UTC+0 当日分钟 `[0,1439]`,end 独占,`start > end` 表示跨午夜。档位删除随定价 `ON DELETE CASCADE`。价格表只存当前值,改价或改别名只影响之后写入的请求与当月 plan 订阅。
 
 ### account_models — 账户模型目录
 
@@ -242,7 +251,7 @@ key/value 表,存同步服务器 `url` / `folder` / `username` / `password`。`u
 
 ### fx_rates 与 account_importers — 仅本机的运行时数据
 
-`fx_rates` 按 `(base, quote, date)` 存 USD→CNY 当日汇率(0013),Python 侧 `app/fx.py` 按 UTC 日拉取一次并落库,写入触发器按该行 `requested_at` 当天取最近一条;没有可用汇率时该行标记 `unrated`。`agent_software_runtime.cursor_json` 是统一 agent adapter 用量导入的增量游标,保证幂等续传。请求日志、导入游标和汇率缓存都**仅存本机**,配置上传时被剔除(见 [sync.md](sync.md))。
+`fx_rates` 按 `(base, quote, date)` 存 USD→CNY 当日汇率(0013),Python 侧 `app/services/fx.py` 按 UTC 日拉取一次并落库,写入触发器按该行 `requested_at` 当天取最近一条;没有可用汇率时外币规则行保持 `pending` 等待 `token-maintenance` 补齐汇率后重算，仅无规则匹配时标记 `unrated`。`agent_software_runtime.cursor_json` 是统一 agent adapter 用量导入的增量游标,保证幂等续传。请求日志、导入游标和汇率缓存都**仅存本机**,配置上传时被剔除(见 [sync.md](sync.md))。
 
 ## dashboard.db
 

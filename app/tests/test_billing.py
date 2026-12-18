@@ -594,7 +594,7 @@ class BillingTest(AppDatabaseTestCase):
                 "WHERE event_id='frozen'").fetchone()
             self.assertEqual(frozen, ("frozen", 0.0))
 
-    def test_usd_usage_without_historical_fx_is_unrated(self) -> None:
+    def test_usd_usage_without_historical_fx_stays_pending(self) -> None:
         db = self.proxy_database()
         account_id = db.create_account({
             "name": "usd-metered", "account_type": "api",
@@ -616,7 +616,7 @@ class BillingTest(AppDatabaseTestCase):
                 "SELECT pricing_status,equivalent_cost,"
                 "billed_usage_cost FROM request_log WHERE event_id='usd-no-fx'"
             ).fetchone()
-            self.assertEqual(row, ("unrated", 0.0, 0.0))
+            self.assertEqual(row, ("pending", 0.0, 0.0))
 
     def test_pricing_priority_and_current_write_time_price(self) -> None:
         db = self.proxy_database()

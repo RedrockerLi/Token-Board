@@ -68,6 +68,12 @@ add_test(
             ${CMAKE_CURRENT_LIST_DIR}/test_proxy_manager_accounts_actions.js
 )
 
+add_test(
+    NAME frontend_proxy_manager_pricing_alias
+    COMMAND ${NODE_EXECUTABLE}
+            ${CMAKE_CURRENT_LIST_DIR}/test_proxy_manager_pricing_alias.js
+)
+
 foreach(FRONTEND_TZ Asia/Shanghai America/New_York UTC Pacific/Kiritimati)
     string(REPLACE "/" "_" FRONTEND_TZ_NAME "${FRONTEND_TZ}")
     add_test(

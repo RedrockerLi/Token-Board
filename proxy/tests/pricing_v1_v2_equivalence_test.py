@@ -34,8 +34,10 @@ CASES = (
     # 1M prompt tokens cost 5.0 before the multiplier of the slot covering the
     # insert minute, so the write-time answer is 10.0.
     ("slot", "slot-model", 1_000_000, 0, 0, 10.0),
-    # The cheaper EUR rule has no EUR->CNY rate.  Only the FX filter inside the
-    # cost subquery skips it and reaches the 20.0/M CNY rule.
+    # In V1.14–V2.12, the cheaper EUR rule without FX was skipped by the cost
+    # subquery so it fell through to the 20.0/M CNY rule.  From V2.13 on, rule
+    # selection is decoupled from FX availability: the priority-0 EUR rule stays
+    # selected and leaves the row pending at 0.0 instead of falling through.
     ("fx-race", "fx-race", 1_000_000, 0, 0, 20.0),
 )
 
@@ -43,6 +45,7 @@ CASES = (
 # FX filter.  A database priced under that definition keeps these answers when
 # the current trigger replaces it: history is never re-priced.
 V29_FROZEN = {"slot": (5.0, "rated"), "fx-race": (0.0, "rated")}
+V213_PENDING_OVERRIDES = {"fx-race": (0.0, "pending")}
 
 SLOT_RULE_ID = 5
 SLOT_WINDOW_OFFSET = 60
@@ -222,6 +225,10 @@ def _assert_expected(rows: list[tuple[object, ...]], frozen=None) -> None:
         if expected_status == "unrated":
             assert status == "unrated", (label, row)
             assert cost == 0.0, (label, row)
+        elif expected_status == "pending":
+            assert status == "pending", (label, row)
+            assert cost == 0.0, (label, row)
+            assert float(row[7]) == 0.0, (label, row)
         else:
             assert status == "rated", (label, row)
             assert abs(cost - expected) < 1e-12, (label, cost, expected, row)
@@ -265,13 +272,13 @@ def run_equivalence(schema_root: Path) -> None:
         rows_current = _usage_rows(current)
         rows_frozen = _usage_rows(frozen)
         _assert_expected(rows_baseline)
-        _assert_expected(rows_current)
+        _assert_expected(rows_current, frozen=V213_PENDING_OVERRIDES)
         _assert_expected(rows_frozen, frozen=V29_FROZEN)
-        assert [row[1:] for row in rows_baseline] == [
-            row[1:] for row in rows_current
+        assert [row[1:] for row in rows_baseline[:-1]] == [
+            row[1:] for row in rows_current[:-1]
         ], (
-            "V1.14 and the current V2 tip priced the same events differently:\n"
-            f"V1.14={rows_baseline}\nV2.{latest}={rows_current}"
+            "V1.14 and the current V2 tip priced shared events differently:\n"
+            f"V1.14={rows_baseline[:-1]}\nV2.{latest}={rows_current[:-1]}"
         )
 
         # Replacing the V2.9 trigger must not re-price rows it already priced.

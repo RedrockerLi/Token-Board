@@ -8,7 +8,7 @@
 1. 汇率按 ``requested_at`` 的日期取（今天还有一条更高汇率时不得采用它）；
 2. 时段倍率按 ``requested_at`` 的分钟取，而非插入时刻；
 3. V2.9 已计价的行在升级到最新 V2 后逐列不变，升级后新插入的行才按新时钟计价；
-4. ``requested_at`` 当日及之前没有任何汇率时，非 CNY 规则必须是 ``unrated``，
+4. ``requested_at`` 当日及之前没有任何汇率时，非 CNY 规则必须是 ``pending``，
    不得悄悄用更晚的汇率计价。
 """
 
@@ -159,19 +159,19 @@ class PricingClockTestCase(unittest.TestCase):
         self.assertEqual(status, "rated")
         self.assertAlmostEqual(cost, 60.0)
 
-    # -- 4) no rate at/before requested_at must stay unrated ------------
+    # -- 4) no rate at/before requested_at must stay pending ------------
 
-    def test_missing_rate_at_request_date_is_unrated(self) -> None:
+    def test_missing_rate_at_request_date_stays_pending(self) -> None:
         self._latest()
         self._create_rule("clock-usd-late", input_price=10.0, currency="USD")
         # Only today's rate exists: using it for a 2025 request would be a
-        # silent mispricing, so the row must be left unrated instead.
+        # silent mispricing, so the row must stay pending instead.
         self._set_fx("USD", _today(), 7.5)
 
         status, cost = self._insert_pending(
             "clock-no-fx", "clock-usd-late", 1_000_000,
             "2025-06-01T12:00:00Z")
-        self.assertEqual(status, "unrated")
+        self.assertEqual(status, "pending")
         self.assertAlmostEqual(cost, 0.0)
 
 

@@ -3,13 +3,12 @@
 namespace {
 
 // Keep this reviewed with the newest proxy V2 SQL file; the current tip is
-// V2.12 (2-11_request_time_pricing_clock.sql rebuilds price_usage_event so the
-// pricing clock is the row's requested_at, and
-// 2-12_reprice_repaired_usage_rows.sql adds reprice_usage_event so a repaired
-// row is repriced on that same clock).  The C++ runtime serves one exact
-// schema contract; Python owns all SQL migrations.
+// V2.13 (2-13_pricing_model_alias.sql adds pricing_rules.model_alias,
+// request_log.original_model, and missing-FX pending repricing on top of the
+// V2.11/V2.12 request-time clock and receipt-repair triggers).  The C++ runtime
+// serves one exact schema contract; Python owns all SQL migrations.
 constexpr int kRequiredRuntimeSchemaMajor = 2;
-constexpr int kRequiredRuntimeSchemaMinor = 12;
+constexpr int kRequiredRuntimeSchemaMinor = 13;
 
 bool validate_v2_schema(sqlite3 *db, const std::string &path,
                         int &major, int &minor) {

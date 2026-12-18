@@ -68,8 +68,8 @@ Agent 导入过程中的 `project` 与 `session_id` 不写入 `request_log`，�
 1. 拉取最新 `dashboard_sync_*.db.gz` 或旧 `dashboard_sync_*.db` 到本地 shadow；首次同步则以本地 dashboard 为种子。
 2. 通过同一个 Python schema-upgrade 边界对 shadow 应用 dashboard SQL/transition，
    再同步账户/软件名称镜像。
-3. 先物化周期费用，再分别取 `request_log` 的
-   `(last_exported_log_id, max_id]` 和账单事件的
+3. 先物化周期费用并尝试补算 `pending` 汇率待计价请求行，再分别取 `request_log` 的
+   `(last_exported_log_id, effective_max_id]`（若仍有 `pending` 行，上界截断在最早 `pending` 行之前）和账单事件的
    `(last_exported_billing_event_id, billing_max_id]`，写入 shadow。账单事件
    只包含已经按周期开始日固化的 Plan/智能体订阅费用；Agent 事件通过
    `(source_table,source_key)` 对所有已 finalized 周期费用主键补发，重复扫描不重复写入。

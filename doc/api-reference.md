@@ -82,9 +82,9 @@
 
 | 端点 | 方法 | 说明 |
 |------|------|------|
-| `/api/proxy/pricing` | GET | 定价列表(含峰谷档位,边界为 UTC+0 分钟) |
-| `/api/proxy/pricing` | POST | 新建定价(model_pattern 必填,可带 slots) |
-| `/api/proxy/pricing/<id>` | PUT | 更新定价与档位(slots 整体替换) |
+| `/api/proxy/pricing` | GET | 定价列表(含 `model_alias`、峰谷档位与长度条件档,边界为 UTC+0 分钟) |
+| `/api/proxy/pricing` | POST | 新建定价(`model_pattern` 必填,可选 `model_alias`/`slots`/`length_tiers`；全局 `*` 禁止设别名，别名禁止为 `'unknown'`) |
+| `/api/proxy/pricing/<id>` | PUT | 更新定价、`model_alias` 与档位(`slots`/`length_tiers` 整体替换) |
 | `/api/proxy/pricing/<id>` | DELETE | 删除定价(档位级联删除) |
 | `/api/proxy/pricing/reorder` | POST | 拖放调整匹配优先级(body: `{ids: [id, ...]}`，必须包含当前全部启用定价 ID) |
 

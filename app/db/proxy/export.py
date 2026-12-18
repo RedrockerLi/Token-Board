@@ -22,7 +22,9 @@ def _billing_event_payload_hash(event) -> str:
 class ProxyExportMixin:
     def export_to_dashboard(self, target_path: str, mark: int, max_id: int,
                             billing_mark: int | None = None,
-                            billing_max_id: int | None = None) -> dict:
+                            billing_max_id: int | None = None,
+                            *,
+                            return_effective_max: bool = False) -> dict:
         """Export request_log rows (id in (mark, max_id]) into a dashboard archive.
 
         Writes into *target_path* (the shadow archive built by sync_dashboard —
@@ -39,17 +41,33 @@ class ProxyExportMixin:
         from app.db.proxy.billing import (
             materialize_all_period_charges,
         )
+        from app.db.proxy.pricing import reprice_pending_fx_usage
 
         # Export is also a billing read boundary. Run the idempotent
-        # materializer synchronously so a first sync cannot omit the current
-        # recurring period while the 60-second background worker is asleep.
+        # materializer and pending-FX repricer synchronously so a first sync
+        # cannot omit current charges or freeze ¥0 for rows awaiting FX.
         materialize_all_period_charges(self.db_path)
+        reprice_pending_fx_usage(self.db_path)
         if billing_mark is None:
             billing_mark = self.get_billing_export_mark()
         if billing_max_id is None:
             billing_max_id = self.get_max_billing_event_id()
         conn = self._connect()
         try:
+            conn.execute("BEGIN")
+            # Never advance the contiguous export high-water mark across a
+            # request_log row still waiting for FX; export only up to the row
+            # immediately preceding the earliest pending row.
+            first_pending = conn.execute(
+                "SELECT MIN(id) FROM request_log "
+                "WHERE id > ? AND id <= ? AND pricing_status='pending'",
+                (mark, max_id),
+            ).fetchone()[0]
+            effective_max_id = (
+                max(mark, min(max_id, int(first_pending) - 1))
+                if first_pending is not None
+                else max_id
+            )
             # The shadow may live outside data/ (e.g. data/tmp_dash/); use the
             # canonical schema root carried by this ProxyDatabase instance.
             dash_db = DashboardDatabase(
@@ -91,7 +109,7 @@ class ProxyExportMixin:
                   AND r.status_code BETWEEN 200 AND 299
                 GROUP BY date(r.requested_at), COALESCE(r.account_identity_id,r.account_id), r.model
                 ORDER BY date(r.requested_at), COALESCE(r.account_identity_id,r.account_id), r.model
-            """, (mark, max_id)).fetchall()
+            """, (mark, effective_max_id)).fetchall()
 
             identity_names = {}
             identity_ids = sorted({int(row["account_id"]) for row in rows
@@ -134,13 +152,19 @@ class ProxyExportMixin:
                 frozen_charge_count += dash_db.record_billing_export_event(
                     event_dict, _billing_event_payload_hash(event_dict))
 
-            return {
+            conn.commit()
+            result = {
                 "record_count": len(rows),
                 "dashboard_records": dash_count + frozen_charge_count,
                 "billing_event_count": len(events),
                 "billing_max_id": billing_max_id,
             }
+            if return_effective_max:
+                result["max_id"] = effective_max_id
+            return result
         finally:
+            if conn.in_transaction:
+                conn.rollback()
             conn.close()
 
     def cleanup_exported_logs(self, mark: int, max_age_days: int = 30) -> int:

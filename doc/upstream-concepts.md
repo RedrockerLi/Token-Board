@@ -148,7 +148,7 @@
 | `ttft_ms` / `generation_ms` / `output_tps` | 性能观测 |
 | `event_id` / `pricing_status` | 智能体导入幂等标识 / 当前写入计价状态 |
 
-计价固化的时点：代理与智能体导入都走 SQLite `price_usage_event` 触发器，按该行 `requested_at` 当天的当前定价与汇率计算并固化；改价、改汇率不回溯历史行；收据修复改写 token 的那一行由 V2.12 的 `reprice_usage_event` 按同一口径重算。
+计价固化的时点：代理与智能体导入都走 SQLite `price_usage_event` 触发器，先按 `priority, id` 选定唯一规则并应用可选 `model_alias`（改名时原名记入 `original_model`），再按该行 `requested_at` 当天的当前定价与汇率计算并固化；外币规则暂缺汇率时保持 `pending` 待后台补算；改价或改别名不回溯历史行；收据修复或汇率补齐行由 `reprice_usage_event` 按同一口径重算。
 
 ### request_attempts（每候选一次尝试一行）
 

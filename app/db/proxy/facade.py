@@ -93,6 +93,9 @@ class ProxyDatabase(
             ).fetchone()[0] + conn.execute(
                 "SELECT COUNT(*) FROM agent_subscription_period_charges "
                 "WHERE is_finalized=0",
+            ).fetchone()[0] + conn.execute(
+                "SELECT COUNT(*) FROM request_log "
+                "WHERE pricing_status='pending'",
             ).fetchone()[0]
             return {
                 "total_requests": usage["total_requests"],

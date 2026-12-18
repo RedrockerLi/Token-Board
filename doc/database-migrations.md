@@ -41,7 +41,7 @@ schema/
 ├── token-board/
 │   ├── v0/0-1_initial.sql … 0-19_drop_monthly_price.sql
 │   ├── v1/1-0_baseline.sql … 1-21_subscription_effective_dates.sql
-│   └── v2/2-1_agent_billing_dates_and_export_keys.sql … 2-12_reprice_repaired_usage_rows.sql
+│   └── v2/2-1_agent_billing_dates_and_export_keys.sql … 2-13_pricing_model_alias.sql
 ├── dashboard/
 │   ├── v0/0-1_initial.sql … 0-6_drop_account_mirror_cols.sql
 │   ├── v1/1-0_baseline.sql … 1-6_remove_account_exclusions.sql
@@ -71,7 +71,7 @@ app/db/schema_upgrade/
 ```
 
 当前仓库的历史 V1 tip 是 Token Board V1.21、Dashboard V1.7；运行时当前 tip 是
-Token Board V2.12、Dashboard V2.2。V0/V1 文件保留用于历史库和转换测试；新安装只创建
+Token Board V2.13、Dashboard V2.2。V0/V1 文件保留用于历史库和转换测试；新安装只创建
 当前 baseline，不重放旧版本历史。
 
 ## 版本与元数据
@@ -83,18 +83,18 @@ Token Board V2.12、Dashboard V2.2。V0/V1 文件保留用于历史库和转换�
 - `schema_transitions` 保存数据 transition 的 ID、源码 checksum、配对
   `generation_id` 和应用时间。版本 route 决定 transition 是否适用；该表只记录
   已完成的 transition，避免重复执行并保证两个数据库使用同一个 generation。
-- 运行时要求数据库处于当前 V2.12/V2.2 tip（Token Board/Dashboard）。未知的更高版本不能当作已验证的运行时版本；
+- 运行时要求数据库处于当前 V2.13/V2.2 tip（Token Board/Dashboard）。未知的更高版本不能当作已验证的运行时版本；
   应使用匹配版本的 Python schema-upgrade 工具处理。
 
 ### C++ runtime schema contract
 
 Token Board 的 C++ runtime 只接受一个精确的 Proxy V2 Minor 版本：当前要求 Token Board
-V2.12（`kRequiredRuntimeSchemaMinor=12`，即 `PRAGMA user_version=20012`）。新增或修改
+V2.13（`kRequiredRuntimeSchemaMinor=13`，即 `PRAGMA user_version=20013`）。新增或修改
 `schema/token-board/v2/*.sql` 后，必须同步检查
 `proxy/src/store/database_lifecycle.cpp` 中的
 `kRequiredRuntimeSchemaMinor`，使它等于当前 Token Board V2 tip；否则 Python
 会先把数据库升级成功，但 `token-proxy` 随后会拒绝打开数据库，日志会出现
-“`<path>` is V<maj>.<min>; run the matching Python schema-upgrade boundary to V2.12
+“`<path>` is V<maj>.<min>; run the matching Python schema-upgrade boundary to V2.13
 before starting C++”，最终 `start.sh --all` 报告
 `proxy health check failed`。
 
@@ -171,17 +171,19 @@ Agent 周期费用只按 `agent_subscription_period_charges.software_id` 归属�
 折算成该周期费用的直接归属（同一周期的多份分账合并为一笔），已冻结的导出事件改用周期费用
 主键作 `source_key`，保持载荷一致与高水位不重复导出。
 
-### V2.11/V2.12 计价时钟与收据重算
+### V2.11–V2.13 计价时钟、模型归并重命名与缺汇率补算
 
 `price_usage_event` 在 V2.11 重建：时段倍率按 `requested_at` 的
 UTC 当日分钟在 `[start_minute, end_minute)` 内选档（`start_minute > end_minute` 表示跨零点，
-同一规则命中多档时取 `id` 最小者，未命中任何档位为 1.0）；成本子查询与 `pricing_status`
-判定共用同一套规则可用性，非 CNY 规则要求 `requested_at` 当天存在 `<currency> → CNY` 汇率才参与报价。
+同一规则命中多档时取 `id` 最小者，未命中任何档位为 1.0）。
 V2.12 增加 `reprice_usage_event`（`AFTER UPDATE OF
-prompt_tokens,completion_tokens,cache_read_tokens,total_tokens`，`WHEN NEW.pricing_status='pending'`），
-body 与 V2.11 逐字同口径：收据修复把被改写的单行置回 pending 并清金额，由它按该行 `requested_at` 重算。
-两个迁移都不改写历史行：只计价触发它的那一行，未被修复的行不重算。V1 线冻结：V1.14 的写时钟
-触发器在 V1→V2 转换（V2.0）时被 `DROP`，运行期不再生效。
+prompt_tokens,completion_tokens,cache_read_tokens,total_tokens`，`WHEN NEW.pricing_status='pending'`）
+供收据修复按同一 `requested_at` 时钟重算单行。
+V2.13 新增 `pricing_rules.model_alias` 与 `request_log.original_model`，并将规则选定与 FX 可用性解耦：
+`price_usage_event` 先按 `priority, id` 选出唯一命中规则并立即应用 `model_alias`（实际改名时保留 `original_model`）；
+命中外币规则但缺失 `requested_at` 当日及之前汇率时不再跳过规则，而保持 `pending` 等候后台补齐汇率并经
+`reprice_usage_event`（用 `COALESCE(original_model, model)` 匹配回原规则，保持 `model`/`original_model` 不变）完成计价；仅无规则匹配时标 `unrated`。
+这些迁移都不改写已有历史行；V1 线冻结。
 
 ## 同 Major 的 SQL 升级
 
@@ -273,7 +275,7 @@ python3 schema/transitions/V0-update-to-V1/migrate.py \
 
 云端没有远程 migration service。云端 artifact 被下载到本地临时文件后，才由
 Python runner 按版本 route 升级；原云端文件保持不变。配置 V0 artifact 合并后
-可以上传当前 tip（V2.12）的配置 artifact，Dashboard artifact 则在导出事务中升级、导出并在
+可以上传当前 tip（V2.13）的配置 artifact，Dashboard artifact 则在导出事务中升级、导出并在
 上传成功后提交本地状态。
 
 ## 新增升级的规则
