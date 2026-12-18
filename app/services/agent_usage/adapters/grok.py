@@ -88,7 +88,7 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
                     path = summary_path
                 else:
                     continue
-                score = (_file_size(update_path), _file_size(ledger_path),
+                score = (_file_size(update_path),
                          _file_size(session / "events.jsonl"),
                          _file_size(session / "summary.json"))
                 session_id = session.name
@@ -162,7 +162,9 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
     summary = read_json(Path(session_path) / "summary.json", {})
     if not isinstance(summary, dict):
         summary = {}
-    cwd = (summary.get("info") or {}).get("cwd") if isinstance(summary.get("info"), dict) else None
+    info = summary.get("info")
+    cwd = ((info.get("cwd") if isinstance(info, dict) else None)
+           or summary.get("git_root_dir"))
     if cwd:
         project = project_name(cwd)
     else:

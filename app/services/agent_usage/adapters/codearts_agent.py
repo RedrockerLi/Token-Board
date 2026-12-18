@@ -21,10 +21,11 @@ KIND = "codearts-agent"
 LABEL = "CodeArts Agent"
 DESCRIPTION = "CodeArts Agent 本地用量"
 ALWAYS_SCAN = True
-# ``parse`` reads nothing but this source file (and its SQLite
-# sidecars), so an unchanged fingerprint reproduces the batch exactly:
-# the importer may replay it instead of re-reading the store.
-PARSE_CACHE = True
+# One source carries every discovered database (``context["stores"]``) so
+# copies of the same call can be merged by ``(sessionId, messageId)``.  Parse
+# is therefore not a pure function of the representative file alone; caching
+# on that file's stat would hide changes in the other databases.
+PARSE_CACHE = False
 DEFAULT_PATH = Path.home() / ".codeartsdoer" / "codearts-data" / "opencode.db"
 
 USAGE_SQL = """
@@ -80,6 +81,21 @@ USAGE_SQL = """
 """
 
 
+def _canonical(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
+def _is_file(path: Path) -> bool:
+    """Existence probe that treats an inaccessible path as absent."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _find_dbs(software: dict | None = None) -> list[Path]:
     roots = []
     if software:
@@ -95,20 +111,30 @@ def _find_dbs(software: dict | None = None) -> list[Path]:
         roots.append(DEFAULT_PATH.parent)
 
     dbs = []
+    seen = set()
     for root in roots:
-        if root.is_file() and root.name == "opencode.db":
-            dbs.append(root)
-            continue
-        candidates = [root / "opencode.db", root / "codearts-data" / "opencode.db"]
+        if _is_file(root) and root.name == "opencode.db":
+            candidates = [root]
+        else:
+            candidates = [root / "opencode.db", root / "codearts-data" / "opencode.db"]
         for cand in candidates:
-            if cand.is_file():
-                dbs.append(cand)
+            if _is_file(cand):
+                canonical = _canonical(cand)
+                if canonical not in seen:
+                    seen.add(canonical)
+                    dbs.append(canonical)
                 break
-    return list(dict.fromkeys(dbs))
+    return dbs
 
 
 def discover(software: dict, stop_event=None) -> list[UsageSource]:
-    return [source(db_path) for db_path in _find_dbs(software)]
+    dbs = _find_dbs(software)
+    if not dbs:
+        return []
+    # One UsageSource carries every discovered database so identical calls
+    # kept in copies or relocated profiles are merged once by ``parse``.  The
+    # importer's cursor key stays the representative (first) database.
+    return [source(dbs[0], stores=tuple(str(path) for path in dbs))]
 
 
 def _resolve_ts(data_created, col_created) -> str | None:
@@ -129,40 +155,82 @@ def _token_footprint(row) -> int:
 
 
 def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
-    if not item.path.is_file():
+    stores = tuple(
+        Path(value) for value in (item.context.get("stores") or ())
+    )
+    if not stores:
+        stores = (item.path,)
+
+    # A single missing source is the normal "this agent is not installed"
+    # answer, matching the old per-file parse contract.
+    if len(stores) == 1 and not _is_file(stores[0]):
         return batch([], 0)
 
-    try:
-        rows = sqlite_rows_snapshot(item.path, USAGE_SQL, raise_on_error=True)
-    except Exception as err:
-        return batch([], 0, skipped=True, warnings=(f"codearts-agent: cannot read {item.path}: {err}",))
-
-    records: dict[str, dict] = {}
+    records: dict[tuple, dict] = {}
+    warnings: list[str] = []
+    record_count = 0
     # An interrupted scan is incomplete: mark it skipped so the caller neither
     # advances the cursor nor caches the partial batch.
     stopped = False
-    for index, row in enumerate(rows):
+
+    for path in stores:
         if stop_event is not None and stop_event.is_set():
             stopped = True
             break
-
-        ts = _resolve_ts(row["dataCreated"], row["columnCreated"])
-        if not ts:
+        if not _is_file(path):
+            warnings.append(f"codearts-agent: cannot read {path}: file not found")
             continue
+        try:
+            rows = sqlite_rows_snapshot(path, USAGE_SQL, raise_on_error=True)
+        except Exception as err:
+            warnings.append(f"codearts-agent: cannot read {path}: {err}")
+            continue
+        record_count += len(rows)
+        for index, row in enumerate(rows):
+            if stop_event is not None and stop_event.is_set():
+                stopped = True
+                break
 
-        session_id = str(row["physicalSessionId"] or "")
-        message_id = str(row["messageId"] or "")
-        key = f"{session_id}|{message_id}" if session_id and message_id else f"{item.path}:{index}"
+            ts = _resolve_ts(row["dataCreated"], row["columnCreated"])
+            if not ts:
+                continue
 
-        footprint = _token_footprint(row)
-        prev = records.get(key)
-        if not prev or footprint > prev["footprint"]:
-            records[key] = {
-                "row": row,
-                "timestamp": ts,
-                "footprint": footprint,
-                "ordinal": f"{session_id}:{message_id}" if session_id and message_id else f"idx:{index}",
-            }
+            session_id = str(row["physicalSessionId"] or "")
+            message_id = str(row["messageId"] or "")
+            if session_id and message_id:
+                key = ("message", session_id, message_id)
+                source_key = f"session:{session_id}"
+                ordinal = message_id
+            else:
+                # Rows without ids have no portable call identity; keep them
+                # tied to their physical database and row position.
+                key = ("row", str(path), index)
+                source_key = f"store:{path}"
+                ordinal = f"idx:{index}"
+
+            footprint = _token_footprint(row)
+            model = str(row["model"] or "").strip()
+            # Footprint decides the winner.  Equal-footprint copies can differ
+            # in metadata, so break ties on path-independent values instead of
+            # database discovery order.
+            rank = (footprint, 1 if model else 0, model, ts)
+            prev = records.get(key)
+            if not prev or rank > prev["rank"]:
+                records[key] = {
+                    "row": row,
+                    "timestamp": ts,
+                    "footprint": footprint,
+                    "rank": rank,
+                    "source_key": source_key,
+                    "ordinal": ordinal,
+                }
+        if stopped:
+            break
+
+    # A partial multi-database read would look like a complete one to the
+    # incremental sync layer; suppress the whole batch as the reference does.
+    if warnings:
+        return batch([], record_count, skipped=True, warnings=tuple(warnings))
 
     events = []
     for rec in records.values():
@@ -185,7 +253,7 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
 
         event = make_event(
             kind=KIND,
-            source_key=item.state_key,
+            source_key=rec["source_key"],
             ordinal=rec["ordinal"],
             model=model,
             requested_at=rec["timestamp"],
@@ -199,4 +267,4 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
         if event:
             events.append(event)
 
-    return batch(events, len(rows), skipped=stopped)
+    return batch(events, record_count, skipped=stopped)

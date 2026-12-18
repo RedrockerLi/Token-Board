@@ -248,9 +248,24 @@ def _read_json(directory: Path) -> list[dict]:
     return rows
 
 
-def _event(item: UsageSource, row: dict, record_identity: str):
+def _billable(row: dict) -> bool:
+    """与上游一致:assistant 行必须有模型名且 input/output 至少一个非空。"""
+    if row.get("role") != "assistant" or not row.get("model_id"):
+        return False
     tokens = _row_tokens(row)
-    if not tokens or row.get("role") != "assistant":
+    if not tokens:
+        return False
+    return bool(tokens.get("input") or tokens.get("output"))
+
+
+def _event(item: UsageSource, row: dict, record_identity: str):
+    if row.get("role") != "assistant":
+        return None
+    model_id = row.get("model_id")
+    if not model_id:
+        return None
+    tokens = _row_tokens(row)
+    if not tokens or (not tokens.get("input") and not tokens.get("output")):
         return None
     cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
     session_id = str(row.get("session_id") or "unknown")
@@ -258,7 +273,7 @@ def _event(item: UsageSource, row: dict, record_identity: str):
         kind=KIND,
         source_key=f"session:{session_id}",
         ordinal=record_identity,
-        model=row.get("model_id") or "unknown",
+        model=model_id,
         requested_at=row.get("created") if isinstance(row.get("created"), str)
         else timestamp(row.get("created")),
         # 该存储只写一个未分类的 cache.write 总量,IR 没有单独的写缓存列,
@@ -306,7 +321,14 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
             record_identity = str(message_id) if message_id else f"{path}:{index}"
             key = (session_id, record_identity)
             old = records.get(key)
-            if old is None or _token_size(row) > _token_size(old):
+            if old is None:
+                records[key] = row
+                continue
+            row_billable = _billable(row)
+            old_billable = _billable(old)
+            if ((row_billable and not old_billable)
+                    or (row_billable == old_billable
+                        and _token_size(row) > _token_size(old))):
                 records[key] = row
 
     if warnings:
