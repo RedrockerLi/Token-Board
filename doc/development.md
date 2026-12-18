@@ -308,14 +308,14 @@ Agent 用量导入参考 `ref/vibe-usage` 的各来源 parser：每个 adapter �
 
 ### Agent 用量 ref 基准
 
-当前移植基准是 `ref/vibe-usage` 的 commit `415443a3e9e2af0787ab3c2a460166603258a56d`（短 hash：`415443a`，提交信息：`chore: bump version to 0.14.3`，记录日期：2026-10-12），该版本注册 35 个 parser；当前 `ref/vibe-usage` 工作树在 `3f4695e`（`0.15.10`），注册 36 个 parser。本地注册 36 个 adapter，与工作树的 36 个 parser 一一对应：基准之外新增的 `kiki` 与 `kilo` 都已移植，本地没有上游不存在的来源。下次升级 ref 后，可用下面的命令查看新增提交和代码差异：
+当前移植基准是 `ref/vibe-usage` 的 commit `9e376a3ec41ad422c70334a6cce26e1394660940`（短 hash：`9e376a3`，`v0.15.18`），注册 36 个 parser；历史移植基线为 commit `415443a3e9e2af0787ab3c2a460166603258a56d`（短 hash：`415443a`，提交信息：`chore: bump version to 0.14.3`，记录日期：2026-10-12，35 个 parser）。本地 `app/services/agent_usage/registry.py` 的 `ADAPTERS` 注册 36 个 adapter，与当前 `ref/vibe-usage` 的 36 个 parser 一一对应（含 `kiki`、`kilo`），本地没有上游不存在的来源。行为对齐同时参考 `ref/cc-switch` 的 commit `4b713236095d02b0fa9c9183bb52c5a0f4b931e1`（短 hash：`4b7132360`，`v4.0.57+6`）。下次升级 ref 后，可用下面的命令查看新增提交和代码差异：
 
 ```bash
-git -C ref/vibe-usage log 415443a3e9e2af0787ab3c2a460166603258a56d..HEAD --oneline
-git -C ref/vibe-usage diff 415443a3e9e2af0787ab3c2a460166603258a56d..HEAD -- src/parsers
+git -C ref/vibe-usage log 9e376a3..HEAD --oneline
+git -C ref/vibe-usage diff 9e376a3..HEAD -- src/parsers
 ```
 
-本项目已移植全部 36 种智能体来源适配器（`app/services/agent_usage/adapters/`，与 `ref/vibe-usage` 工作树的 36 个 parser 一一对应）：
+本项目已移植全部 36 种智能体来源适配器（`app/services/agent_usage/adapters/`，与 `ref/vibe-usage` 的 36 个 parser 一一对应）：
 - **CLI / 转录文件类**：`amp`, `claude-code`, `codebuddy`, `cola`, `copilot-cli`, `craft-agent`, `dimagent`, `droid`, `dsh`, `gemini-cli`, `grok`, `kiki`, `kimi-code`, `omp`, `openclaw`, `pi-coding-agent`, `qwen-code`, `roo-code`, `trae-cli`, `workbuddy`；
 - **本地 SQLite / WAL 数据库类**：`alma`, `codearts-agent`, `devin`, `hermes`, `kilo`, `kiro`, `mcode`, `mimocode`, `opencode`, `qoder`, `qoder-cn`, `zcode`（通过 `sqlite_rows_snapshot` 进行安全快照隔离读取，防御并发锁）；
 - **混合 / 平台类**：`antigravity`（离线 SQLite + protobuf 转录），`cline`（SDK 会话 + 扩展转录），`codex`（Rollout JSONL + Continuation 段重放分段去重），`cursor`（本地凭据 + CSV 导出校验）；
@@ -324,6 +324,14 @@ git -C ref/vibe-usage diff 415443a3e9e2af0787ab3c2a460166603258a56d..HEAD -- src
   2. **防静默变空哨兵**：外部接口或格式变更可能导致误读为 0 Token。`cursor`（表头缺少 Date/Model/Token 列时）与 `grok`（报告有轮次但未读出用量时）实施格式哨兵拦截，返回 `skipped=True` 与报警日志，防止增量同步清空正常用量；
   3. **测试环境约定**：测试与回归验证必须在 `conda base` 环境中执行（`conda run -n base pytest app/tests`）；
   4. **Token 桶口径**：落库的 `prompt_tokens` 含缓存桶（未命中输入 + cache-write + cache-read），`total_tokens = prompt_tokens + completion_tokens`。适配器把源数据的 cache-write 折进 `input_tokens`，cache-read 交给 IR 叠加；只有源数据的 input 本身已含 cache-read（如 `codex`）才传 `input_includes_cache=True`。否则 `prompt_tokens` 会小于 `cache_read_tokens`，dashboard 存档 `daily_model_usage` 的 `cache_read_tokens <= input_tokens` 约束会拒绝该聚合行，并让整批导出回滚。
+
+本轮审计按以下类别校正适配器语义（与当前实现一致）：
+- **复制会话与副本**：同一会话/存储的复制、迁移旧根、符号链接、归档副本或 fork 继承前缀按稳定记录身份或内容指纹折叠，保留信息最完整的副本，只计新增用量；fork 没有可证明的继承前缀时按零跳过，不中断整轮导入。
+- **多根发现**：软件配置的额外数据根（`extra_roots` / `extraRoots` / `extra_data_roots` 及按类型的键）与各 adapter 的平台目录、重定位环境变量叠加发现，物理路径（realpath）去重；共享同一物理数据根的 adapter 相互排除，避免同一份数据被两个来源各计一次。
+- **去重与事件身份**：有原生稳定 id 的来源使用原生 id；无原生 id 的源以归一后的时间、模型与 token 桶作为内容身份，并用基于记录多重集合的出现序号区分完全相同记录；文件位置、行序或存储路径变化不改变 `event_id`。旧的位置型 `event_id` 由导入器按 kind 一次性、幂等改键，只改 `agent_usage_receipts` 与 `request_log` 的 `event_id`，不改 token、金额或时间戳；同一 `event_id` 以新 token 值再次写入时更新 token 并重算该行成本。
+- **延迟与耗时估算**：`duration_ms` 只在起止边界完整可解释时估算（`claude-code` 需要完整回复块与可沿链解析的请求起点，`codex` 按请求边界与 usage record 自身时刻结算且不把工具执行或空闲等待计入，`grok` 使用原生 `apiDurationMs`），估不出时写入 0；输出速度 `output_tps` 仅对输出 ≥200 token 且耗时 ≥1000ms 的行写入。
+- **可选表与错误处理**：外部 SQLite 的表/列探测容许可选表缺省或新旧 schema 并存，关键表缺失或未知 schema 返回 `skipped=True` 与 warning 并保留游标；SQLite 读取失败会计数、记录 warning 与 `agent_software_runtime.last_error`，且不推进该来源游标；解析缓存只复用未变化、未跳过、无读取失败且非空的批次，仅对纯本地单源解析的 adapter 开启。
+- **Token 与模型口径**：源数据的 input/output 已包含缓存或推理 token 时先扣除再入账，避免重复计数；cache-write 统一折入 `prompt_tokens`；本地路由档位模型名做命名空间隔离，来源特定的模型路由前缀按该来源规则归一化。
 
 ## 前端
 

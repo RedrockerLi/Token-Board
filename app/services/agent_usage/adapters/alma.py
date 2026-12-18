@@ -55,12 +55,26 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
         model = str(row["model"] or "unknown").strip() or "unknown"
         if ":" in model:
             model = model.rsplit(":", 1)[-1].strip() or "unknown"
+        # Alma stores AI SDK total input/output counts in input_tokens and
+        # output_tokens: input_tokens includes cached_input_tokens (and Anthropic
+        # cache_write_input_tokens), and output_tokens includes reasoning_tokens.
+        # Subtract the overlapping counts per row so the downstream total does
+        # not double-count them, while keeping cache writes non-double-counted
+        # and never letting a row go negative.
+        raw_input = safe_int(row["input_tokens"])
+        raw_output = safe_int(row["output_tokens"])
+        cached_input = safe_int(row["cached_input_tokens"])
+        cache_write_input = safe_int(row["cache_write_input_tokens"])
+        reasoning_output = safe_int(row["reasoning_tokens"])
+        input_tokens = max(cache_write_input, max(0, raw_input - cached_input))
+        output_tokens = max(0, raw_output - reasoning_output)
         event = make_event(
             kind=KIND, source_key=item.state_key, ordinal=row["usage_rowid"],
             model=model, requested_at=timestamp(row["timestamp"]),
-            input_tokens=safe_int(row["input_tokens"]) + safe_int(row["cache_write_input_tokens"]),
-            output_tokens=row["output_tokens"], cached_input_tokens=row["cached_input_tokens"],
-            reasoning_output_tokens=row["reasoning_tokens"],
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cached_input_tokens=cached_input,
+            reasoning_output_tokens=reasoning_output,
             project=project_name(row["workspace_name"]),
         )
         if event:

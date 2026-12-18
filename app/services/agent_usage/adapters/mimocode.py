@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from ..common import batch, config_value, make_event, project_name, source, sqlite_rows, sqlite_table_exists, timestamp
+from ..common import batch, config_value, make_event, project_name, safe_int, source, sqlite_rows, sqlite_table_exists, timestamp
 from ..ir import ParseBatch, UsageSource
 
 KIND = "mimocode"
@@ -37,6 +37,16 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
     return [source(path)] if path.is_file() else []
 
 
+def _requested_at(data: dict, column_created):
+    time_data = data.get("time")
+    created = time_data.get("created") if isinstance(time_data, dict) else None
+    if created:
+        parsed = timestamp(created)
+        if parsed is not None:
+            return parsed
+    return timestamp(column_created)
+
+
 def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
     external = sqlite_table_exists(item.path, "external_import")
     join = "LEFT JOIN external_import ON external_import.session_id=message.session_id" if external else ""
@@ -54,15 +64,20 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
             continue
         if not isinstance(data, dict) or data.get("role") != "assistant":
             continue
+        model = data.get("modelID")
+        if not isinstance(model, str) or not model.strip():
+            continue
         tokens = data.get("tokens")
         if not isinstance(tokens, dict):
             continue
         cache = (tokens.get("cache") or {}) if isinstance(tokens.get("cache"), dict) else {}
         event = make_event(
             kind=KIND, source_key=item.state_key, ordinal=row["message_rowid"],
-            model=data.get("modelID", "unknown"), requested_at=timestamp(data.get("time", {}).get("created") if isinstance(data.get("time"), dict) else row["created"]),
-            input_tokens=tokens.get("input", 0) + cache.get("write", 0), output_tokens=tokens.get("output", 0),
-            cached_input_tokens=cache.get("read", 0), reasoning_output_tokens=tokens.get("reasoning", 0),
+            model=model.strip(), requested_at=_requested_at(data, row["created"]),
+            input_tokens=safe_int(tokens.get("input")) + safe_int(cache.get("write")),
+            output_tokens=safe_int(tokens.get("output")),
+            cached_input_tokens=safe_int(cache.get("read")),
+            reasoning_output_tokens=safe_int(tokens.get("reasoning")),
             project=project_name(row["directory"]), session_id=str(row["session_id"] or "unknown"),
         )
         if event:

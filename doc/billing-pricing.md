@@ -81,7 +81,7 @@ plan 账户的 `api_cost`(虚拟口径)的意义是衡量套餐划不划算:实�
 
 ## 智能体订阅与软件用量
 
-智能体已从上游账户模型中独立出来。**订阅**记录名称、开始日期和币种，开始日期固定按 UTC `00:00Z` 生效，并可包含多个独立计费实例；实例记录自己的开始日期和价格，价格历史与周期物化存于 `agent_subscription_rate_events` / `agent_subscription_period_charges`。**软件**记录名称、类型和数据目录，类型由 Python agent adapter registry 提供（当前包含 28 种本地 agent）。一个 Agent 可以拥有多个订阅，但一个订阅在同一有效日期至多归属一个 Agent；绑定关系可以解绑或改绑，按账单物化时的有效状态生效。新周期费用直接把当时的 Agent 写入 `agent_subscription_period_charges.software_id`；分摊表已删除，V2.1 遗留分摊在升级时折算为直接归属。V2.2 不保存 Agent 订阅计费链的操作时分秒：`valid_from`、`effective_on`、`ends_on` 以及 `finalized_on` 只保存 UTC 日期。
+智能体已从上游账户模型中独立出来。**订阅**记录名称、开始日期和币种，开始日期固定按 UTC `00:00Z` 生效，并可包含多个独立计费实例；实例记录自己的开始日期和价格，价格历史与周期物化存于 `agent_subscription_rate_events` / `agent_subscription_period_charges`。**软件**记录名称、类型和数据目录，类型由 Python agent adapter registry 提供（当前包含 36 种本地 agent）。一个 Agent 可以拥有多个订阅，但一个订阅在同一有效日期至多归属一个 Agent；绑定关系可以解绑或改绑，按账单物化时的有效状态生效。新周期费用直接把当时的 Agent 写入 `agent_subscription_period_charges.software_id`；分摊表已删除，V2.1 遗留分摊在升级时折算为直接归属。V2.2 不保存 Agent 订阅计费链的操作时分秒：`valid_from`、`effective_on`、`ends_on` 以及 `finalized_on` 只保存 UTC 日期。
 
 - 用量由**token-maintenance 进程内的单一 worker** 导入:维护服务启动时立即运行一次,之后每 30 分钟运行一次;浏览器每次打开仪表盘还会通过本地 Unix datagram socket 异步唤醒同一个 worker。启动、定时和浏览器触发串行执行,不会并发争抢 SQLite 游标。
 - 各 agent adapter 读取自己的本地 JSONL、SQLite、JSON 或云端导出源，统一输出 `UsageEvent`；通用 importer 按 `event_id` 幂等，把用量写入 `request_log` 的统一智能体身份。`project` 与 `session_id` 只在导入过程的内存中使用，不持久化。

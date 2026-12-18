@@ -15,11 +15,16 @@ Caching those on their own file's stat would skip newly produced usage, so they
 must not opt in.
 
 A fingerprint covers the source file *and* its ``-wal``/``-shm``/``-journal``
-sidecars, so a SQLite database whose new rows still live in the WAL is still
-recognised as changed.  A batch is only stored when the source stayed unchanged
-across the parse, the parse did not report a skip, no external SQLite read
-failed while producing it, and it contains events: caching a skipped, failed or
-empty batch would turn one transient failure into a permanent undercount.
+sidecars, so a change visible only through a sidecar is still recognised as
+changed.  A SQLite source whose ``-wal`` or ``-journal`` sidecar exists and is
+non-empty has no fingerprint: SQLite appends a transaction to the WAL before
+publishing it in the wal-index, so a concurrent reader can see the old rows
+while every stat already matches; caching that read would freeze the old rows
+until the store changed again.  A batch is only stored when the source stayed
+unchanged across the parse, the parse did not report a skip, no external
+SQLite read failed while producing it, and it contains events: caching a
+skipped, failed or empty batch would turn one transient failure into a
+permanent undercount.
 
 A hit is observable: ``stats()`` counts hits/misses/stores/evictions and the
 importer logs one line per pass for an opted-in kind.
@@ -46,28 +51,61 @@ _stats = {"hits": 0, "misses": 0, "stores": 0, "evictions": 0}
 _cached_events = 0
 
 
+_SQLITE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
+_SQLITE_HEADER = b"SQLite format 3\x00"
+
+
 def _stat_signature(stat) -> tuple:
     identity = stat_identity(stat)
     return tuple(identity[name] for name in IDENTITY_FIELDS)
+
+
+def _is_sqlite_source(path: Path) -> bool:
+    """Whether *path* names a SQLite database rather than a plain file."""
+    if path.suffix.lower() in _SQLITE_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(_SQLITE_HEADER)) == _SQLITE_HEADER
+    except OSError:
+        # An unreadable header cannot prove the source is not SQLite; treat it
+        # as one so a pending WAL/journal still disables the cache.
+        return True
 
 
 def source_fingerprint(path: Path) -> tuple | None:
     """Identity of one source file including its SQLite/journal sidecars.
 
     Returns ``None`` when the source itself cannot be stat'ed (it disappeared
-    between discovery and the cache lookup); the caller then parses normally.
+    between discovery and the cache lookup) or when a SQLite source has a
+    non-empty ``-wal`` or ``-journal`` sidecar: its committed rows may not be
+    visible to a concurrent reader yet, so the cached batch must not be
+    replayed or stored under this stat.  The caller then parses normally.
     """
     path = Path(path)
     try:
         primary = _stat_signature(path.stat())
     except OSError:
         return None
+    try:
+        # SQLite creates its sidecars beside the resolved target, not beside a
+        # symlink pointing at the database.
+        sidecar_base = path.resolve()
+    except OSError:
+        sidecar_base = path
     sidecars = []
+    pending_write = False
     for suffix in ("-wal", "-shm", "-journal"):
         try:
-            sidecars.append(_stat_signature(Path(str(path) + suffix).stat()))
+            sidecar_stat = Path(str(sidecar_base) + suffix).stat()
         except OSError:
             sidecars.append(None)
+            continue
+        sidecars.append(_stat_signature(sidecar_stat))
+        if suffix in ("-wal", "-journal") and sidecar_stat.st_size > 0:
+            pending_write = True
+    if pending_write and _is_sqlite_source(path):
+        return None
     return (primary, tuple(sidecars))
 
 

@@ -46,12 +46,20 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
             continue
         if not isinstance(tokens, dict):
             continue
+        # Cache-only 行没有输入/输出 token,与上游一致跳过。
+        if not tokens.get("input") and not tokens.get("output"):
+            continue
         cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+        cached_input = cache.get("read", 0)
+        reasoning = tokens.get("reasoning", 0)
+        # ZCode 的 input 是 Anthropic 式、含 cache.read 的口径,规范化时扣除
+        # cache.read 交由 cached_input_tokens 单独携带;cache.write 不并入 input。
         event = make_event(
             kind=KIND, source_key=item.state_key, ordinal=row["message_rowid"], model=row["model_id"] or "unknown",
-            requested_at=timestamp(row["created"]), input_tokens=max(0, float(tokens.get("input", 0) or 0) - float(cache.get("read", 0) or 0)) + float(cache.get("write", 0) or 0),
-            output_tokens=max(0, float(tokens.get("output", 0) or 0) - float(tokens.get("reasoning", 0) or 0)),
-            cached_input_tokens=cache.get("read", 0), reasoning_output_tokens=tokens.get("reasoning", 0),
+            requested_at=timestamp(row["created"]),
+            input_tokens=max(0, float(tokens.get("input", 0) or 0) - float(cached_input or 0)),
+            output_tokens=max(0, float(tokens.get("output", 0) or 0) - float(reasoning or 0)),
+            cached_input_tokens=cached_input, reasoning_output_tokens=reasoning,
             project=project_name(row["path_root"] or row["path_cwd"] or row["session_dir"]), session_id=str(row["session_id"] or "unknown"),
         )
         if event:

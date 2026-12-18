@@ -5,7 +5,10 @@ import os
 import sys
 from pathlib import Path
 
-from ..common import batch, config_value, make_event, read_json, source, timestamp, walk_files
+from ..common import (
+    batch, config_value, make_event, read_json, safe_int, source, timestamp,
+    walk_files,
+)
 from ..ir import ParseBatch, UsageSource
 from .record_identity import assign_ordinals
 
@@ -47,6 +50,25 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
     return [source(path) for path in walk_files(root, (".json",)) if path.name.startswith("T-")]
 
 
+def _timestamp(value) -> str | None:
+    """Malformed timestamps must skip the record, never abort the import."""
+    try:
+        return timestamp(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+
+
+def _message_index(value) -> int | None:
+    """Match JS ``Number.isInteger``: bools are not indices, ``1.0`` is."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
 def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
     thread = read_json(item.path)
     if not isinstance(thread, dict):
@@ -59,17 +81,23 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
     payloads = []
     if ledger:
         for record in ledger:
-            to_id = record.get("toMessageId") if isinstance(record, dict) else None
-            target = messages[to_id] if isinstance(to_id, int) and 0 <= to_id < len(messages) else {}
+            if not isinstance(record, dict):
+                continue
+            to_id = _message_index(record.get("toMessageId"))
+            target = (messages[to_id]
+                      if to_id is not None and 0 <= to_id < len(messages)
+                      else {})
             usage = target.get("usage") if isinstance(target, dict) else {}
             usage = usage if isinstance(usage, dict) else {}
-            tokens = record.get("tokens") if isinstance(record, dict) else {}
+            tokens = record.get("tokens")
             tokens = tokens if isinstance(tokens, dict) else {}
             payloads.append(dict(
                 kind=KIND, source_key=item.state_key,
-                model=record.get("model", "unknown"), requested_at=timestamp(record.get("timestamp")),
-                input_tokens=tokens.get("input", 0) + usage.get("cacheCreationInputTokens", 0),
-                output_tokens=tokens.get("output", 0), cached_input_tokens=usage.get("cacheReadInputTokens", 0),
+                model=record.get("model", "unknown"), requested_at=_timestamp(record.get("timestamp")),
+                input_tokens=safe_int(tokens.get("input"))
+                + safe_int(usage.get("cacheCreationInputTokens")),
+                output_tokens=safe_int(tokens.get("output")),
+                cached_input_tokens=safe_int(usage.get("cacheReadInputTokens")),
                 project="unknown", session_id=str(thread.get("id") or item.path.stem),
             ))
     else:
@@ -82,9 +110,11 @@ def parse(item: UsageSource, stop_event=None, **_) -> ParseBatch:
             payloads.append(dict(
                 kind=KIND, source_key=item.state_key,
                 model=usage.get("model", "unknown"),
-                requested_at=timestamp(message.get("timestamp") or thread.get("created")),
-                input_tokens=usage.get("inputTokens", 0) + usage.get("cacheCreationInputTokens", 0),
-                output_tokens=usage.get("outputTokens", 0), cached_input_tokens=usage.get("cacheReadInputTokens", 0),
+                requested_at=_timestamp(message.get("timestamp") or thread.get("created")),
+                input_tokens=safe_int(usage.get("inputTokens"))
+                + safe_int(usage.get("cacheCreationInputTokens")),
+                output_tokens=safe_int(usage.get("outputTokens")),
+                cached_input_tokens=safe_int(usage.get("cacheReadInputTokens")),
                 project="unknown", session_id=str(thread.get("id") or item.path.stem),
             ))
     events = []

@@ -105,13 +105,26 @@ def _session_candidates(root: Path) -> list[tuple[Path, int]]:
     ]
 
 
+def _text_lines(text: str) -> list[str]:
+    """Split JSONL text on line feeds only.
+
+    Python's ``str.splitlines()`` also breaks on U+2028, U+2029 and other
+    characters that JSON allows unescaped inside strings, which cuts a record
+    in half.
+    """
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
 def _logical_session_key(path: Path) -> str:
     """Read the header id when possible; fall back to the directory name."""
     try:
         text = _text(path)
     except (OSError, ValueError, zstd_reader.ZstdUnavailable):
         return path.parent.name
-    for raw in text.splitlines():
+    for raw in _text_lines(text):
         try:
             record = json.loads(raw)
         except (ValueError, TypeError):
@@ -275,11 +288,14 @@ def _usage(value: object) -> dict | None:
             "reasoning": reasoning}
 
 
+def _model_text(value: object) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else "unknown"
+
+
 def _model_name(data: dict) -> str:
     message = data.get("message") if isinstance(data.get("message"), dict) else {}
     source_data = message.get("source") if isinstance(message.get("source"), dict) else {}
-    value = source_data.get("model")
-    return str(value).strip() if isinstance(value, str) and value.strip() else "unknown"
+    return _model_text(source_data.get("model"))
 
 
 def _message_id(value: object) -> str | None:
@@ -289,10 +305,10 @@ def _message_id(value: object) -> str | None:
 def _build_model(text: str, file_version: int) -> dict:
     header = None
     messages = []
-    lines = text.splitlines()
+    compactions = []
+    lines = _text_lines(text)
     line_count = len(lines)
-    for line_no, raw in enumerate(text.splitlines(), 1):
-        line_count = line_no
+    for raw in lines:
         try:
             record = json.loads(raw)
         except (ValueError, TypeError):
@@ -322,6 +338,23 @@ def _build_model(text: str, file_version: int) -> dict:
                 "time": requested_at, "usage": _usage(data.get("usage")),
                 "model": _model_name(data),
                 "message_id": _message_id(message.get("id")),
+            })
+        elif record_type == "compaction/summary":
+            # A compaction issues its own model request. The id is a UUID
+            # copied verbatim into forked logs, so it identifies the request
+            # across files; pre-v0 logs without one are skipped rather than
+            # matched by content. Records without usage are not billable.
+            compaction_id = data.get("compactionId")
+            if not isinstance(compaction_id, str) or not compaction_id:
+                continue
+            usage = _usage(data.get("usage"))
+            if usage is None:
+                continue
+            compactions.append({
+                "compaction_id": compaction_id,
+                "time": requested_at,
+                "usage": usage,
+                "model": _model_text(data.get("model")),
             })
     if (not isinstance(header, dict)
             or not isinstance(header.get("id"), str)
@@ -368,7 +401,8 @@ def _build_model(text: str, file_version: int) -> dict:
         "format_version": version,
         "seed_length": (inherited_seq if version >= 2 else
                          (_seq(header.get("seedLength")) or 0)),
-        "cwd": header.get("cwd"), "messages": messages, "has_user": has_user,
+        "cwd": header.get("cwd"), "messages": messages,
+        "compactions": compactions, "has_user": has_user,
         "line_count": line_count,
     }
 
@@ -502,6 +536,23 @@ def parse(item: UsageSource, stop_event=None, *, skip_token_count: int = 0, **_)
             cached_input_tokens=usage["cache"],
             reasoning_output_tokens=usage["reasoning"],
             project=project, session_id=session_id,
+        )
+        if event:
+            events.append(event)
+    # Compactions are not part of the inherited message prefix, so a fork
+    # emits copies too; the session-independent event_id collapses them.
+    for compaction in model.get("compactions", ()):
+        if stop_event is not None and stop_event.is_set():
+            break
+        usage = compaction["usage"]
+        event = make_event(
+            kind=KIND, source_key="compaction",
+            ordinal=f"compaction:{compaction['compaction_id']}",
+            model=compaction["model"], requested_at=compaction["time"],
+            input_tokens=usage["input"], output_tokens=usage["output"],
+            cached_input_tokens=usage["cache"],
+            reasoning_output_tokens=usage["reasoning"],
+            project=project, session_id=session_id, duration_ms=0,
         )
         if event:
             events.append(event)
