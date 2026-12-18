@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 from ..common import (
     batch,
@@ -39,6 +41,11 @@ def _read_sdk_json(path: Path):
     return json.loads(text)
 
 
+def _digest(parts: tuple) -> str:
+    payload = repr(parts).encode("utf-8", "surrogatepass")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
 def _unique(paths: list[Path]) -> list[Path]:
     result = []
     seen = set()
@@ -53,68 +60,127 @@ def _unique(paths: list[Path]) -> list[Path]:
     return result
 
 
+def _expand_roots(roots: list[Path]) -> list[Path]:
+    """Expand every store root with its ``data`` sibling, then deduplicate."""
+    return _unique([candidate for root in roots
+                    for candidate in (root, root / "data")])
+
+
 def _roots(software: dict) -> list[Path]:
     configured = config_value(software, "data_root", "path")
     if configured:
-        return [Path(configured).expanduser()]
+        return _expand_roots([Path(configured).expanduser()])
     override = os.environ.get("VIBE_USAGE_CLINE_DIRS", "").strip()
     if override:
-        return _unique([Path(value).expanduser()
-                        for value in override.split(os.pathsep) if value.strip()])
+        return _expand_roots([Path(value.strip()).expanduser()
+                              for value in override.split(os.pathsep)
+                              if value.strip()])
     home = Path.home()
     if sys.platform == "darwin":
         base = home / "Library" / "Application Support"
     elif sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+        appdata = os.environ.get("APPDATA", "").strip()
+        base = Path(appdata) if appdata else home / "AppData" / "Roaming"
     else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg) if xdg else home / ".config"
+    cline_dir = os.environ.get("CLINE_DIR", "").strip()
+    configured_home = (Path(cline_dir).expanduser()
+                       if cline_dir else home / ".cline")
+    data_dir = os.environ.get("CLINE_DATA_DIR", "").strip()
+    data_root = (Path(data_dir).expanduser()
+                 if data_dir else configured_home / "data")
     roots = _unique([
         home / ".cline",
-        Path(os.environ.get("CLINE_DIR", home / ".cline")).expanduser(),
-        Path(os.environ.get("CLINE_DATA_DIR", home / ".cline" / "data")).expanduser(),
+        configured_home,
+        data_root,
         *[base / host / "User" / "globalStorage" / "saoudrizwan.claude-dev"
           for host in HOSTS],
     ])
     # Both a Cline home and its ``data`` directory are stores: the reference
     # resolver expands every root with its ``data`` sibling, so a relocated
     # ``CLINE_DIR`` that keeps the tasks under ``<dir>/data`` is found too.
-    return _unique([candidate for root in roots
-                    for candidate in (root, root / "data")])
+    return _expand_roots(roots)
 
 
-def _sdk_session_dirs(software: dict | None = None) -> list[Path]:
+def _is_dir(path: Path, warnings: list[str] | None = None,
+            failure_paths: list[Path] | None = None) -> bool:
+    """Probe a directory while separating a missing path from an I/O failure.
+
+    ``Path.is_dir`` swallows permission errors and reports ``False``; the
+    reference resolver treats any error other than ENOENT/ENOTDIR as a fatal
+    store error because sessions could not have been enumerated.
+    """
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        if warnings is not None:
+            warnings.append(f"cline: 无法读取数据目录 {path}: {exc}")
+        if failure_paths is not None:
+            failure_paths.append(path)
+        return False
+    return S_ISDIR(info.st_mode)
+
+
+def _is_file(path: Path, warnings: list[str] | None = None,
+             failure_paths: list[Path] | None = None) -> bool:
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        if warnings is not None:
+            warnings.append(f"cline: 无法读取文件 {path}: {exc}")
+        if failure_paths is not None:
+            failure_paths.append(path)
+        return False
+    return S_ISREG(info.st_mode)
+
+
+def _sdk_session_dirs(software: dict | None = None, *,
+                      warnings: list[str] | None = None,
+                      failure_paths: list[Path] | None = None) -> list[Path]:
     override = os.environ.get("VIBE_USAGE_CLINE_DIRS", "").strip()
-    if override:
-        roots = [Path(value).expanduser() for value in override.split(os.pathsep)
-                 if value.strip()]
-        candidates = [root / "sessions" for root in roots]
-        candidates.extend(root / "data" / "sessions" for root in roots)
-    else:
-        # ``_roots`` already carries each store's ``data`` sibling, so one
-        # ``sessions`` probe per root matches the reference resolution.
-        candidates = [root / "sessions" for root in _roots(software or {})]
+    # ``_roots`` already expands every configured/override/default root with
+    # its ``data`` sibling.
+    candidates = [root / "sessions" for root in _roots(software or {})]
+    if not override:
         explicit = os.environ.get("CLINE_SESSION_DATA_DIR", "").strip()
         if explicit:
             candidates.append(Path(explicit).expanduser())
-    return [path for path in _unique(candidates) if path.is_dir()]
+    return [path for path in _unique(candidates)
+            if _is_dir(path, warnings, failure_paths)]
 
 
-def _sdk_artifacts(software: dict | None = None) -> list[Path]:
+def _sdk_artifacts(software: dict | None = None, *,
+                   fatal_warnings: list[str] | None = None,
+                   failure_paths: list[Path] | None = None) -> list[Path]:
+    warnings = [] if fatal_warnings is None else fatal_warnings
+    failed = [] if failure_paths is None else failure_paths
     artifacts = []
-    for sessions_dir in _sdk_session_dirs(software):
+    for sessions_dir in _sdk_session_dirs(
+            software, warnings=warnings, failure_paths=failed):
         try:
             children = list(sessions_dir.iterdir())
-        except OSError:
+        except OSError as exc:
+            failed.append(sessions_dir)
+            warnings.append(f"cline: 无法读取会话目录 {sessions_dir}: {exc}")
             continue
         for child in children:
-            if not child.is_dir():
+            if not _is_dir(child, warnings, failed):
                 continue
             try:
                 files = [path for path in child.iterdir()
-                         if path.is_file() and path.name.endswith(".messages.json")]
-            except OSError:
+                         if path.name.endswith(".messages.json")
+                         and _is_file(path, warnings, failed)]
+            except OSError as exc:
+                failed.append(child)
+                warnings.append(f"cline: 无法读取会话目录 {child}: {exc}")
                 continue
-            if files and (child / f"{child.name}.json").is_file():
+            if files and _is_file(child / f"{child.name}.json",
+                                  warnings, failed):
                 artifacts.extend(files)
     return _unique(artifacts)
 
@@ -146,8 +212,21 @@ def discover(software: dict, stop_event=None) -> list[UsageSource]:
         task_identity=identity,
         task=item,
     ) for identity, (_, path, item) in candidates.items()]
-    artifacts = _sdk_artifacts(software)
-    if artifacts:
+    fatal_warnings: list[str] = []
+    failure_paths: list[Path] = []
+    artifacts = _sdk_artifacts(
+        software, fatal_warnings=fatal_warnings, failure_paths=failure_paths)
+    if fatal_warnings:
+        warning_path = failure_paths[0] if failure_paths else (
+            artifacts[0] if artifacts else DEFAULT_PATH)
+        out.append(source(
+            warning_path,
+            key="cline-sdk",
+            sdk=True,
+            sdk_paths=artifacts,
+            discovery_warnings=tuple(dict.fromkeys(fatal_warnings)),
+        ))
+    elif artifacts:
         out.append(source(artifacts[0], key="cline-sdk", sdk_paths=artifacts,
                           sdk=True))
     return out
@@ -199,6 +278,9 @@ def _parse_legacy(item: UsageSource) -> ParseBatch:
 
 
 def _sdk_parse(item: UsageSource, stop_event=None) -> ParseBatch:
+    discovery_warnings = tuple(item.context.get("discovery_warnings") or ())
+    if discovery_warnings:
+        return batch([], 0, skipped=True, warnings=discovery_warnings)
     records = {}
     warnings = []
     fatal_warnings = []
@@ -260,35 +342,47 @@ def _sdk_parse(item: UsageSource, stop_event=None) -> ParseBatch:
         project = project_name(manifest.get("workspace_root") or manifest.get("cwd"))
         started = timestamp(manifest.get("started_at")) or ""
         record_count += len(payload["messages"])
-        for index, message in enumerate(payload["messages"]):
+        # Anonymous messages are identified by artifact/role/timestamp instead
+        # of array index; inserting a user message shifts every later index and
+        # would otherwise hand imported records new ids.
+        anonymous: dict[tuple, int] = {}
+        for message in payload["messages"]:
             if stop_event is not None and stop_event.is_set():
                 return batch([], record_count, skipped=True, warnings=warnings)
-            if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"}:
+            if not isinstance(message, dict):
+                continue
+            role = message.get("role")
+            if not isinstance(role, str) or role not in {"user", "assistant"}:
                 continue
             metadata = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
             content = message.get("content") if isinstance(message.get("content"), list) else []
-            if message.get("role") == "user" and (
+            display_role = metadata.get("displayRole")
+            if role == "user" and (
                     payload.get("agent") != "lead" or metadata.get("kind")
                     or metadata.get("userRunSpan") == 0
-                    or metadata.get("displayRole") in {"system", "status", "error", "tool"}
-                    or any(isinstance(block, dict) and block.get("type")
-                           in {"tool_result", "tool-result"} for block in content)):
+                    or (isinstance(display_role, str)
+                        and display_role in {"system", "status", "error", "tool"})
+                    or any(isinstance(block, dict)
+                           and isinstance(block.get("type"), str)
+                           and block.get("type") in {"tool_result", "tool-result"}
+                           for block in content)):
                 continue
             raw_ts = message.get("ts")
             if isinstance(raw_ts, bool) or not isinstance(raw_ts, (int, float)):
                 continue
-            ts = timestamp(raw_ts)
+            try:
+                ts = timestamp(raw_ts)
+            except (ValueError, OverflowError):
+                continue
             if ts is None:
                 continue
-            metric = message.get("metrics") if message.get("role") == "assistant" \
+            metric = message.get("metrics") if role == "assistant" \
                 and isinstance(message.get("metrics"), dict) else {}
             input_total = safe_int(metric.get("inputTokens"))
             cache = min(input_total, safe_int(metric.get("cacheReadTokens")))
             output = safe_int(metric.get("outputTokens"))
             model_info = message.get("modelInfo") if isinstance(message.get("modelInfo"), dict) else {}
             model = model_info.get("id") or manifest.get("model") or "cline-unknown"
-            identity = message.get("id") or f"{payload['sessionId']}:{index}"
-            key = (str(identity), message.get("role"), ts)
             record = {
                 "model": model,
                 "input": input_total - cache,
@@ -299,6 +393,19 @@ def _sdk_parse(item: UsageSource, stop_event=None) -> ParseBatch:
                 "started": started,
                 "requested_at": ts,
             }
+            raw_id = message.get("id")
+            if raw_id:
+                identity = str(raw_id)
+            else:
+                # Tokens and model are mutable while a reply streams; only
+                # the artifact, role and timestamp identify an id-less record
+                # across rewrites.  The occurrence counter keeps repeated
+                # anonymous records distinct.
+                signature = (payload["sessionId"], role, ts)
+                occurrence = anonymous.get(signature, 0)
+                anonymous[signature] = occurrence + 1
+                identity = f"anonymous:{_digest(signature)}:{occurrence}"
+            key = (identity, role, ts)
             old = records.get(key)
             score = record["input"] + record["output"] + record["cache"]
             old_score = (old["input"] + old["output"] + old["cache"]
@@ -313,9 +420,13 @@ def _sdk_parse(item: UsageSource, stop_event=None) -> ParseBatch:
         return batch([], record_count, skipped=True,
                      warnings=warnings + fatal_warnings)
     events = []
-    for index, record in enumerate(records.values()):
+    for key, record in records.items():
+        # The ordinal is the record's stable identity (message id, or content
+        # fallback, plus role and timestamp), never its position in the merged
+        # record set: adding a user message or an earlier session must not
+        # re-key records that were already imported.
         event = make_event(
-            kind=KIND, source_key="sdk", ordinal=f"{record['session_id']}:{index}",
+            kind=KIND, source_key="sdk", ordinal=_digest(key),
             model=record["model"], requested_at=record["requested_at"],
             input_tokens=record["input"], output_tokens=record["output"],
             cached_input_tokens=record["cache"], project=record["project"],
