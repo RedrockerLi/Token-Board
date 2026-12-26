@@ -132,7 +132,38 @@ function fmtNum(n) {
         // A complete row keeps all cards equal-sized and uses the full grid.
         var columns = maxColumns;
         while (columns > 1 && cards.length % columns !== 0) columns--;
-        grid.style.setProperty('--stats-columns', String(columns));
+        var nextColumns = String(columns);
+        if (grid.style.getPropertyValue('--stats-columns') !== nextColumns) {
+            grid.style.setProperty('--stats-columns', nextColumns);
+        }
+    }
+
+    function nodeInvolvesStatsGrid(node) {
+        if (!node || node.nodeType !== 1) return false;
+        if (node.classList &&
+            (node.classList.contains('stats-grid') || node.classList.contains('stat-card'))) {
+            return true;
+        }
+        return typeof node.querySelector === 'function' && !!node.querySelector('.stats-grid');
+    }
+
+    function mutationAffectsStatsGrid(records) {
+        for (var i = 0; i < records.length; i++) {
+            var record = records[i];
+            if (record.target && record.target.classList &&
+                record.target.classList.contains('stats-grid')) {
+                return true;
+            }
+            var added = record.addedNodes || [];
+            for (var j = 0; j < added.length; j++) {
+                if (nodeInvolvesStatsGrid(added[j])) return true;
+            }
+            var removed = record.removedNodes || [];
+            for (var k = 0; k < removed.length; k++) {
+                if (nodeInvolvesStatsGrid(removed[k])) return true;
+            }
+        }
+        return false;
     }
 
     function observeGrid(grid) {
@@ -169,7 +200,9 @@ function fmtNum(n) {
 
     // Page modules insert their stat grids after the initial page load.
     if (typeof MutationObserver !== 'undefined' && document.body) {
-        new MutationObserver(schedule).observe(document.body, {
+        new MutationObserver(function (records) {
+            if (mutationAffectsStatsGrid(records)) schedule();
+        }).observe(document.body, {
             childList: true,
             subtree: true,
         });

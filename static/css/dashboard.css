@@ -466,7 +466,7 @@ textarea:focus-visible {
 .page-container {
     max-width: 1320px;
     margin: 0 auto;
-    animation: pageIn 420ms var(--ease-emphasized) both;
+    animation: pageIn 420ms var(--ease-emphasized) backwards;
 }
 
 .page-header {
@@ -896,8 +896,6 @@ textarea:focus-visible {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface);
-    -webkit-backdrop-filter: blur(18px) saturate(125%);
-    backdrop-filter: blur(18px) saturate(125%);
     box-shadow: var(--shadow-sm);
     transition: border-color var(--transition), box-shadow var(--transition), transform var(--transition);
 }
@@ -1050,8 +1048,6 @@ textarea:focus-visible {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-surface);
-    -webkit-backdrop-filter: blur(18px) saturate(120%);
-    backdrop-filter: blur(18px) saturate(120%);
     box-shadow: var(--shadow-sm);
 }
 
