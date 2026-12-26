@@ -138,7 +138,7 @@ def merge_codex_records(paths: tuple[Path, ...], stop_event=None) -> list[tuple[
                             context["service_tier"] = settings.get("service_tier")
                 # durable 记录先归一成 UI token_count 形状,再取指纹并入图:
                 # 选中的负载带着 usage_record 标记,与 UI 事件走同一套去重与
-                # 计数规则(对应 ref 的 codex-segments.js)。
+                # 计数规则(对应 vibe-usage 的 codex-segments.js)。
                 record = normalize_usage_record(obj)
                 fingerprint = _record_fingerprint(record)
                 occurrence = occurrences.get(fingerprint, 0) + 1

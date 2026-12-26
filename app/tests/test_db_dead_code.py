@@ -5,8 +5,6 @@ The audit items are deletions, so these cases assert the *observable* result
 the deleted callables through ``hasattr``.  Source-literal greps are
 deliberately absent: the implementation removed the literals from comments too,
 so a grep would neither prove nor protect the behaviour.
-
-Dead-code list: ref/audit/03-dead-code-orphans.md §5.4, §6.1, §6.2, §6.5.
 """
 
 from __future__ import annotations

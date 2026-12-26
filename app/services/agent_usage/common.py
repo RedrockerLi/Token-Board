@@ -384,7 +384,7 @@ MAX_PLAUSIBLE_LATENCY_MS = 60 * 60 * 1000
 
 
 def estimated_latency_ms(start_ms: int, end_ms: int) -> int | None:
-    """按会话日志时间戳估算的一次请求耗时,区间外返回 None(与 ref/cc-switch 同口径)。"""
+    """按会话日志时间戳估算的一次请求耗时,区间外返回 None(与 cc-switch 同口径)。"""
     latency = int(end_ms) - int(start_ms)
     return latency if MIN_PLAUSIBLE_LATENCY_MS <= latency <= MAX_PLAUSIBLE_LATENCY_MS else None
 

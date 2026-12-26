@@ -1,6 +1,6 @@
 """U14 Kiro 审计修复回归测试。
 
-覆盖与 ref/vibe-usage/src/parsers/kiro.js 对齐的七项行为：
+覆盖与 vibe-usage 的 src/parsers/kiro.js 对齐的七项行为：
 1. 图片字段不按文本长度计 token，并按 PNG 尺寸估算图片 token（无尺寸 1600）；
 2. archive 默认根为 ~/.kiro_sessions，保留 KIRO_SESSIONS_DIR 等覆盖；
 3. archive 与 SQLite 合并为统一来源并按 conversation_id + 最新 updated_at 去重；

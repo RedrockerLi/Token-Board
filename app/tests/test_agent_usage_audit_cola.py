@@ -1,6 +1,6 @@
 """Cola 复制会话去重与模型别名审计回归测试。
 
-对齐 ref/vibe-usage/src/parsers/cola.js 与 pi-session-jsonl.js 的
+对齐 vibe-usage 的 src/parsers/cola.js 与 pi-session-jsonl.js 的
 ``deduplicateCopiedSessions`` 行为: 复合记录键
 (id, timestamp, parentId, role, model) 只计一次并保留最完整用量, 同一文件内
 后续 session header 忽略, 归属保留最早 session/project, 模型支持 message/

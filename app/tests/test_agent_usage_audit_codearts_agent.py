@@ -1,6 +1,6 @@
 """CodeArts Agent 跨库去重回归测试（U15）。
 
-对齐 ref/vibe-usage/src/parsers/codearts-agent.js：发现多个数据库后合并读取，
+对齐 vibe-usage 的 src/parsers/codearts-agent.js：发现多个数据库后合并读取，
 按 ``(sessionId, messageId)`` 去重并保留 token footprint 最大的副本，事件身份
 不依赖数据库路径，复制或重定位后的相同调用不会重复计数。
 """

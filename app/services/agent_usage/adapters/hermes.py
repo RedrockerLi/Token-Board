@@ -108,7 +108,7 @@ def _home_databases(home: Path) -> tuple[list[tuple[Path, str]], OSError | None]
 
 
 def _inspect_home(home: Path) -> tuple[list[tuple[Path, str]], OSError | None, bool]:
-    """ref inspectHermesHome:返回 (库列表, 读取错误, 是否至少有一个可读库)。"""
+    """对齐 vibe-usage 的 inspectHermesHome:返回 (库列表, 读取错误, 是否至少有一个可读库)。"""
     databases, error = _home_databases(home)
     usable = error is None and any(
         _is_readable_file(path) for path, _ in databases)

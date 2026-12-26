@@ -107,7 +107,7 @@ def _orca_config_dir(home=None, env=None, platform=None) -> Path:
 
 
 def _directory_entries(directory: Path, warnings: list[str] | None = None):
-    """ref antigravityEntries:ENOENT 返回 None;自动发现模式把读取错误记入 warnings。"""
+    """对齐 vibe-usage 的 antigravityEntries:ENOENT 返回 None;自动发现模式把读取错误记入 warnings。"""
     try:
         with os.scandir(directory) as iterator:
             return list(iterator)

@@ -19,7 +19,7 @@ SPEED_ESTIMATE_MIN_DURATION_MS = 1000
 
 
 def _estimated_output_tps(completion_tokens: int, duration_ms: int) -> float:
-    """估算输出速度:耗时含首字等待,门槛(200/1000ms)与 ref/cc-switch 一致。"""
+    """估算输出速度:耗时含首字等待,门槛(200/1000ms)与 cc-switch 一致。"""
     if (duration_ms < SPEED_ESTIMATE_MIN_DURATION_MS
             or completion_tokens < SPEED_ESTIMATE_MIN_OUTPUT_TOKENS):
         return 0.0

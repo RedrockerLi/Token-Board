@@ -1,6 +1,6 @@
 """OpenCode 适配器跳过条件的审计回归测试。
 
-对齐 ref/vibe-usage/src/parsers/opencode.js：assistant 行在缺少模型名
+对齐 vibe-usage 的 src/parsers/opencode.js：assistant 行在缺少模型名
 （``!row.modelID``），或 ``input`` 与 ``output`` 两个计费桶同时为空
 （``!tokens.input && !tokens.output``，例如仅 cache/reasoning 的元数据行）
 时不产事件；正常行与既有 cache-write 口径保持不变。

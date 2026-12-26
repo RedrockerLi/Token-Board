@@ -8,7 +8,7 @@
 - 多账户路由:一个本地密钥绑定一个上游账户;聚合账户把多个上游合并成一个模型列表,同一模型可配置多个账户自动回退
 - 峰谷定价:按时段给模型定价配倍率,成本在请求写入时按当时价格固化,改价不回溯
 - 用量仪表盘:模型趋势、Token 类型分布、按用户分摊费用;存档只存用量与总价,改价不回溯
-- 智能体管理:独立维护订阅与软件来源,通过统一 IR 导入 36 种本地 agent 用量,一个订阅同一时点只绑定一个 Agent,绑定关系可解绑或改绑,实现参考[vibe-usage](https://github.com/vibe-cafe/vibe-usage)
+- 智能体管理:独立维护订阅与软件来源,通过统一 IR 导入 36 种本地 agent 用量,一个订阅同一时点只绑定一个 Agent,绑定关系可解绑或改绑
 - 性能监控:成功率、延迟分布(P50/P95/P99)、输出速度分布、吞吐、实时并发
 - WebDAV 同步:配置与聚合用量跨机器同步,明细数据不上传
 
@@ -238,3 +238,20 @@ bash scripts/status.sh
 | [doc/sync.md](doc/sync.md) | WebDAV 同步协议、云端权威事务、高水位检查点、追加模式 |
 | [doc/api-reference.md](doc/api-reference.md) | 全部 API 端点与命令行参数 |
 | [doc/development.md](doc/development.md) | 构建、自测、模拟上游、前端开发 |
+
+## 致谢
+
+本项目在部分设计与行为约定上受到以下开源项目的启发：
+
+- [vibe-usage](https://github.com/vibe-cafe/vibe-usage)：多智能体本地用量解析与来源发现思路
+- [cc-switch](https://github.com/farion1231/cc-switch)：代理超时模型、协议兼容细节与会话耗时估算思路
+
+本项目基于以下核心开源项目与公开服务构建：
+
+- [cpp-httplib](https://github.com/yhirose/cpp-httplib)：C++ 代理 HTTP 服务端与上游客户端
+- [nlohmann/json](https://github.com/nlohmann/json)：C++ JSON 解析与序列化
+- [SQLite](https://www.sqlite.org/)：本地配置、请求日志与用量存档存储
+- [OpenSSL](https://www.openssl.org/)：上游 HTTPS / TLS 通信支持
+- [Flask](https://github.com/pallets/flask)：仪表盘 Web 服务
+- [Apache ECharts](https://echarts.apache.org/) / [echarts-gl](https://github.com/ecomfe/echarts-gl)：统计图表与 WebGL 3D 用量日历
+- [Frankfurter](https://frankfurter.dev/)：USD/CNY 汇率查询服务

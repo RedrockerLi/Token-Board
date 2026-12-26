@@ -1,6 +1,6 @@
 """WorkBuddy 副本取 richest 的审计回归测试。
 
-对齐 ref/vibe-usage/src/parsers/workbuddy.js：同一记录 id 在多个文件/根源
+对齐 vibe-usage 的 src/parsers/workbuddy.js：同一记录 id 在多个文件/根源
 出现时按 usage score 选最丰富副本，同分归属不依赖扫描顺序，事件 id 保持
 ``workbuddy:record:<id>``。
 """

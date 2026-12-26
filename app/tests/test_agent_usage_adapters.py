@@ -46,7 +46,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
         self.assertTrue(event.event_id)
 
     # 02-F-01: the local registry must be one-to-one with the upstream
-    # registry at its current reference revision (ref/vibe-usage HEAD
+    # registry at its current reference revision (vibe-usage
     # 3f4695e, src/parsers/index.js: 36 keys, including kiki and kilo).
     # A missing or extra kind is a data-coverage defect, not a cosmetic one.
     UPSTREAM_HEAD_AGENT_KINDS = {
@@ -951,7 +951,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
         self.assertEqual(by_id["antigravity:response:RESP_STEP"].prompt_tokens, 100)
         self.assertEqual(by_id["antigravity:response:RESP_ATTEMPT"].prompt_tokens, 50)
 
-    def test_antigravity_retry_entries_join_by_identity_like_ref(self) -> None:
+    def test_antigravity_retry_entries_join_by_identity_like_vibe_usage(self) -> None:
         # 重试副本带父调用的身份键:并入父调用,只计一次。
         with tempfile.TemporaryDirectory() as directory:
             conversations = self._antigravity_conversations(directory)
@@ -967,7 +967,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
         self.assertEqual(shared.events[0].event_id,
                          "antigravity:response:RESP_MAIN")
 
-        # 没有身份键的重试条目没有可归并的目标,自成一个调用(ref HEAD 的
+        # 没有身份键的重试条目没有可归并的目标,自成一个调用(vibe-usage 的
         # 归并同样按身份键进行,只有共享 id 的副本才折叠)。
         with tempfile.TemporaryDirectory() as directory:
             conversations = self._antigravity_conversations(directory)
@@ -2660,7 +2660,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0].model, "gpt-tier-fast")
 
-    # --- Codex durable 用量记录与 RequestTimer(移植 ref/vibe-usage、ref/cc-switch) ---
+    # --- Codex durable 用量记录与 RequestTimer(对齐 vibe-usage、cc-switch) ---
 
     @staticmethod
     def _codex_usage(input_tokens: int, cached: int, output: int,

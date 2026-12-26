@@ -31,7 +31,7 @@ LABEL = "Claude Code"
 DEFAULT_PATH = Path.home() / ".claude"
 log = logging.getLogger(__name__)
 
-# 沿父链往上最多走这么多跳(与 ref/cc-switch 一致)。
+# 沿父链往上最多走这么多跳(与 cc-switch 一致)。
 MAX_CHAIN_HOPS = 32
 
 # 跨文件副本的最佳记录在整轮 discover 内共享;跨轮导入(低副本稍后出现)
@@ -333,7 +333,7 @@ def _message_estimates(chain: dict, timings: dict, api_requests: dict) -> dict:
     """按 message.id 给出 (估算耗时, 首字时间);估不出的不出现。
 
     只给写完整了的回复算(出现过 stop_reason),而且要看得到它的第一块,
-    否则起点会对不上(与 ref/cc-switch 同口径)。
+    否则起点会对不上(与 cc-switch 同口径)。
     """
     estimates = {}
     for msg_id, timing in timings.items():

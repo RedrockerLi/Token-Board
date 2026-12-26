@@ -607,7 +607,7 @@ int main() {
     // t6 collapsed the two-branch veto test into `resets_at <= now` and
     // dropped the snapshot-freshness input.  These are semantics-preserving
     // guards, not red→green tests: the old and the current implementation
-    // agree over 128304 brute-forced inputs (ref/audit/fragments/w9.md §F-14).
+    // agree over 128304 brute-forced inputs.
     {
         // A reset still ahead of `now` is reported as the recovery deadline.
         UpstreamCandidate future_reset;

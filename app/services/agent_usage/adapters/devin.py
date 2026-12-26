@@ -108,7 +108,7 @@ def _default_db_path(
     home: Path,
     platform: str,
 ) -> Path:
-    """Ref getDevinDbPaths: Windows keeps %APPDATA%\\Devin\\cli; macOS uses XDG."""
+    """Align with vibe-usage getDevinDbPaths: Windows keeps %APPDATA%\\Devin\\cli; macOS uses XDG."""
     if platform == "win32":
         app_data = str(env.get("APPDATA") or "").strip()
         base = Path(app_data).expanduser() if app_data else home / "AppData" / "Roaming"
@@ -134,7 +134,7 @@ def _child_dirs(directory: Path) -> list[Path]:
 
 
 def devin_db_paths(value: str | Path) -> list[Path]:
-    """Ref devinDbPaths: resolve a configured root to readable sessions.db files.
+    """Align with vibe-usage devinDbPaths: resolve a configured root to readable sessions.db files.
 
     Accepts the database file itself, a Devin data directory (``sessions.db``,
     ``cli/sessions.db``, ``devin/cli/sessions.db``, ``data/devin/cli/sessions.db``)
@@ -191,7 +191,7 @@ def orca_devin_db_paths(
     home: Path | None = None,
     platform: str | None = None,
 ) -> list[Path]:
-    """Ref orcaDevinDbPaths: managed account stores plus CHISEL_SESSION_DB pointers.
+    """Align with vibe-usage orcaDevinDbPaths: managed account stores plus CHISEL_SESSION_DB pointers.
 
     ``VIBE_USAGE_DEVIN_DB`` replaces machine discovery so a synthetic fixture
     database never also reads the developer machine's real Orca accounts.

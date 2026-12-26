@@ -1,5 +1,5 @@
 {
-  "provenance": "Sanitized local captures, 2026-11-05; OMP 18.16.0. Container shape modeled on ref/vibe-usage/test/fixtures/magpie/recorded-samples.json (provenance + files map); records are kept verbatim, including fields Token-Board does not read, so the golden case also proves unknown fields cannot change the parsed result.",
+  "provenance": "Sanitized local captures, 2026-11-05; OMP 18.16.0. Container shape modeled on vibe-usage's test/fixtures/magpie/recorded-samples.json (provenance + files map); records are kept verbatim, including fields Token-Board does not read, so the golden case also proves unknown fields cannot change the parsed result.",
   "files": {
     "omp--2026-11-05T08-47-42-468Z_01a1aae4-7984-739b-8fda-527cc87e9f41.jsonl": [
       {

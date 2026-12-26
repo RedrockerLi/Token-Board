@@ -1,7 +1,7 @@
 """Grok agent usage adapter audit regressions.
 
 Covers project extraction fallbacks and multi-home copy selection matching
-ref/vibe-usage's ``grok.js`` parser, plus an end-to-end import fixture.
+vibe-usage's ``grok.js`` parser, plus an end-to-end import fixture.
 """
 
 from __future__ import annotations

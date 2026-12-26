@@ -393,7 +393,7 @@ def _records_for_item(item: UsageSource, stop_event=None):
 
 
 # 两行的时间戳相差不超过这个毫秒数,就算同一批写出的(实测相差 0–1 毫秒,而一次
-# 真实的请求不可能这么快);与 ref/cc-switch 一致。
+# 真实的请求不可能这么快);与 cc-switch 一致。
 SAME_FLUSH_SLACK_MS = 100
 
 _TIMING_BOUNDARY = "boundary"
@@ -402,7 +402,7 @@ _TIMING_MODEL_OUTPUT = "model_output"
 _TIMING_USAGE_RECORD = "usage_record"
 _TIMING_TURN_RESET = "turn_reset"
 
-# 计时用的累计用量字段(与 ref/cc-switch 的 parse_cumulative_tokens 同口径)。
+# 计时用的累计用量字段(与 cc-switch 的 parse_cumulative_tokens 同口径)。
 _TIMER_USAGE_FIELDS = (
     "input_tokens", "cached_input_tokens", "cache_read_input_tokens",
     "output_tokens", "reasoning_output_tokens", "total_tokens",
@@ -443,7 +443,7 @@ def _same_request_usage(left: Any, right: Any) -> bool:
 
 
 def _classify_timing_record(record: dict) -> str | None:
-    """按一行日志在对话链上的位置分类(与 ref/cc-switch 同口径)。"""
+    """按一行日志在对话链上的位置分类(与 cc-switch 同口径)。"""
     record_type = record.get("type")
     payload = record.get("payload")
     if record_type == "turn_context":
@@ -488,7 +488,7 @@ def _later(current: int | None, at: int | None) -> int | None:
 
 
 class RequestTimer:
-    """按日志时间戳估算每次请求的耗时(移植 ref/cc-switch 的 RequestTimer)。
+    """按日志时间戳估算每次请求的耗时(对齐 cc-switch 的 RequestTimer 逻辑)。
 
     行分类见 :func:`_classify_timing_record`,计时口径:
 

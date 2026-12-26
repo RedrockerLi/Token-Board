@@ -304,18 +304,18 @@ maintenance 的唤醒 socket 走 AF_UNIX，内核 `sun_path` 为 108 字节且�
 
 用量数据来自代理转发和已注册智能体软件:消费报告页点「导出数据」触发 `sync_dashboard`(见 [sync.md](sync.md)),把 `request_log`
 按 日×账户/软件(id)×模型 增量聚合写进 `dashboard.db`(纯存档,写时固化的费用直接入库,改价不回溯)。
-Agent 用量导入参考 `ref/vibe-usage` 的各来源 parser：每个 adapter 先把 native 数据归一为 `UsageEvent`，再由 `token-maintenance` 的通用 importer 负责游标、幂等和写入 `request_log`；仪表盘打开时通过本地 socket 异步唤醒导入。会话日志导入时按日志时间戳估算请求耗时（claude-code、codex；grok 用原生 `apiDurationMs`），不估算 TTFT：估算耗时写入 `request_log.duration_ms`（不可估时为 0），输出 ≥200 token 且耗时 ≥1000ms 的行另写估算 `output_tps`（含首字等待）。请求日志页对导入行以 `≈N.NN tokens/s` 展示估算速度（无估算显示 `—`），TTFT 显示 `—`；性能监控接口只统计 `source_kind='proxy'` 的代理流量。`project`、`session_id` 只在导入过程的内存中使用,不作为数据库或 API 字段。
+Agent 用量导入参考 vibe-usage 的各来源 parser：每个 adapter 先把 native 数据归一为 `UsageEvent`，再由 `token-maintenance` 的通用 importer 负责游标、幂等和写入 `request_log`；仪表盘打开时通过本地 socket 异步唤醒导入。会话日志导入时按日志时间戳估算请求耗时（claude-code、codex；grok 用原生 `apiDurationMs`），不估算 TTFT：估算耗时写入 `request_log.duration_ms`（不可估时为 0），输出 ≥200 token 且耗时 ≥1000ms 的行另写估算 `output_tps`（含首字等待）。请求日志页对导入行以 `≈N.NN tokens/s` 展示估算速度（无估算显示 `—`），TTFT 显示 `—`；性能监控接口只统计 `source_kind='proxy'` 的代理流量。`project`、`session_id` 只在导入过程的内存中使用,不作为数据库或 API 字段。
 
-### Agent 用量 ref 基准
+### Agent 用量对齐基准
 
-当前移植基准是 `ref/vibe-usage` 的 commit `9e376a3ec41ad422c70334a6cce26e1394660940`（短 hash：`9e376a3`，`v0.15.18`），注册 36 个 parser；历史移植基线为 commit `415443a3e9e2af0787ab3c2a460166603258a56d`（短 hash：`415443a`，提交信息：`chore: bump version to 0.14.3`，记录日期：2026-10-12，35 个 parser）。本地 `app/services/agent_usage/registry.py` 的 `ADAPTERS` 注册 36 个 adapter，与当前 `ref/vibe-usage` 的 36 个 parser 一一对应（含 `kiki`、`kilo`），本地没有上游不存在的来源。行为对齐同时参考 `ref/cc-switch` 的 commit `4b713236095d02b0fa9c9183bb52c5a0f4b931e1`（短 hash：`4b7132360`，`v4.0.57+6`）。下次升级 ref 后，可用下面的命令查看新增提交和代码差异：
+当前对齐基准是 vibe-usage 的 commit `9e376a3ec41ad422c70334a6cce26e1394660940`（短 hash：`9e376a3`，`v0.15.18`），注册 36 个 parser。本地 `app/services/agent_usage/registry.py` 的 `ADAPTERS` 注册 36 个 adapter，与 vibe-usage 的 36 个 parser 一一对应（含 `kiki`、`kilo`）。行为对齐同时参考 cc-switch 的 commit `4b713236095d02b0fa9c9183bb52c5a0f4b931e1`（短 hash：`4b7132360`，`v4.0.57+6`）。对照 vibe-usage 新版本时，可在本地 vibe-usage 仓库中查看新增提交和代码差异：
 
 ```bash
-git -C ref/vibe-usage log 9e376a3..HEAD --oneline
-git -C ref/vibe-usage diff 9e376a3..HEAD -- src/parsers
+git -C <vibe-usage-repo> log 9e376a3..HEAD --oneline
+git -C <vibe-usage-repo> diff 9e376a3..HEAD -- src/parsers
 ```
 
-本项目已移植全部 36 种智能体来源适配器（`app/services/agent_usage/adapters/`，与 `ref/vibe-usage` 的 36 个 parser 一一对应）：
+本项目已实现全部 36 种智能体来源适配器（`app/services/agent_usage/adapters/`，与 vibe-usage 的 36 个 parser 一一对应）：
 - **CLI / 转录文件类**：`amp`, `claude-code`, `codebuddy`, `cola`, `copilot-cli`, `craft-agent`, `dimagent`, `droid`, `dsh`, `gemini-cli`, `grok`, `kiki`, `kimi-code`, `omp`, `openclaw`, `pi-coding-agent`, `qwen-code`, `roo-code`, `trae-cli`, `workbuddy`；
 - **本地 SQLite / WAL 数据库类**：`alma`, `codearts-agent`, `devin`, `hermes`, `kilo`, `kiro`, `mcode`, `mimocode`, `opencode`, `qoder`, `qoder-cn`, `zcode`（通过 `sqlite_rows_snapshot` 进行安全快照隔离读取，防御并发锁）；
 - **混合 / 平台类**：`antigravity`（离线 SQLite + protobuf 转录），`cline`（SDK 会话 + 扩展转录），`codex`（Rollout JSONL + Continuation 段重放分段去重），`cursor`（本地凭据 + CSV 导出校验）；
