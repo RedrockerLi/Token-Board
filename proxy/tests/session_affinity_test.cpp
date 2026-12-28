@@ -495,25 +495,40 @@ int main() {
            AccountGate::KeyAcquireResult::kConcurrencyFull);
     counting.release(101);
 
-    // Failure states stay distinct per kind.  Quota cooldowns carry their
-    // duration and evidence and are only lifted explicitly.
+    // Failure states stay distinct per kind and act as soft deprioritization:
+    // try_acquire_eligible() reports them for Pass 1, while try_acquire_any()
+    // still acquires the slot for Pass 2 (respecting max_concurrency).  A real
+    // 2xx completion (note_success) clears every avoid and quota cooldown.
     AccountGate gate2;
     gate2.mark_subscription_cooldown(
         101, std::chrono::seconds(42),
         AccountGate::CooldownEvidence{"5h", 12345, 999});
     assert(gate2.try_acquire_eligible(101, 1) ==
            AccountGate::KeyAcquireResult::kSubscriptionCooldown);
+    assert(gate2.cooldown_remaining_seconds(101) > 35 &&
+           gate2.cooldown_remaining_seconds(101) <= 42);
+    // Fallback acquire ignores the cooldown while still enforcing concurrency.
+    assert(gate2.try_acquire_any(101, 1) ==
+           AccountGate::KeyAcquireResult::kAcquired);
+    assert(gate2.try_acquire_any(101, 1) ==
+           AccountGate::KeyAcquireResult::kConcurrencyFull);
+    gate2.release(101);
     AccountGate::CooldownEvidence evidence;
     assert(gate2.cooldown_evidence(101, &evidence));
     assert(evidence.window == "5h" && evidence.resets_at == 12345 &&
            evidence.marked_wall == 999);
-    // A success never clears the quota cooldown (a cooling slot is skipped
-    // and cannot succeed), but it does clear the short-lived avoids.
+    // A real 2xx completion proves the key recovered and clears the cooldown.
     gate2.note_success(101);
+    assert(gate2.cooldown_remaining_seconds(101) == 0);
+    assert(!gate2.cooldown_evidence(101, &evidence));
     assert(gate2.try_acquire_eligible(101, 1) ==
-           AccountGate::KeyAcquireResult::kSubscriptionCooldown);
-    // A clear is only honoured for the cooldown the evidence observed: the
-    // recorded mark (999) is at or before the observation, so it lifts.
+           AccountGate::KeyAcquireResult::kAcquired);
+    gate2.release(101);
+
+    // Explicit clear_cooldown_if_current honors observation timestamps.
+    gate2.mark_subscription_cooldown(
+        101, std::chrono::seconds(42),
+        AccountGate::CooldownEvidence{"5h", 12345, 999});
     assert(gate2.clear_cooldown_if_current(101, 999) ==
            AccountGate::CooldownClearResult::kCleared);
     assert(gate2.try_acquire_eligible(101, 1) ==
@@ -540,8 +555,10 @@ int main() {
     gate2.mark_rate_limited(101, std::chrono::seconds(60));
     assert(gate2.try_acquire_eligible(101, 1) ==
            AccountGate::KeyAcquireResult::kRateLimited);
-    assert(gate2.rate_limit_avoid_seconds(101) == 60);
     assert(gate2.avoid_remaining_seconds(101) == 60);
+    assert(gate2.try_acquire_any(101, 1) ==
+           AccountGate::KeyAcquireResult::kAcquired);
+    gate2.release(101);
     gate2.note_success(101);
     assert(gate2.try_acquire_eligible(101, 1) ==
            AccountGate::KeyAcquireResult::kAcquired);
@@ -552,11 +569,17 @@ int main() {
            AccountGate::KeyAcquireResult::kAuthError);
     assert(gate2.avoid_remaining_seconds(201) > 14 * 60);
     assert(gate2.avoid_remaining_seconds(201) <= 15 * 60);
+    assert(gate2.try_acquire_any(201, 1) ==
+           AccountGate::KeyAcquireResult::kAcquired);
+    gate2.release(201);
     gate2.mark_provider_fault(301);
     assert(gate2.try_acquire_eligible(301, 1) ==
            AccountGate::KeyAcquireResult::kProviderFault);
     assert(gate2.avoid_remaining_seconds(301) > 25);
     assert(gate2.avoid_remaining_seconds(301) <= 30);
+    assert(gate2.try_acquire_any(301, 1) ==
+           AccountGate::KeyAcquireResult::kAcquired);
+    gate2.release(301);
     gate2.note_success(201);
     gate2.note_success(301);
     assert(gate2.try_acquire_eligible(201, 1) ==

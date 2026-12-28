@@ -278,12 +278,6 @@ inline const char *proxy_no_candidate_reason_name(
     NoCandidateReason reason) noexcept {
     switch (reason) {
         case NoCandidateReason::kLocalCapacity: return "local_capacity";
-        case NoCandidateReason::kProviderQuotaCooldown:
-            return "provider_quota_cooldown";
-        case NoCandidateReason::kKeyRateLimited: return "key_rate_limited";
-        case NoCandidateReason::kKeyUnavailable: return "key_unavailable";
-        case NoCandidateReason::kSubscriptionLapsed:
-            return "subscription_lapsed";
         case NoCandidateReason::kNone: break;
     }
     return "no_upstream_candidate";

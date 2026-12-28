@@ -562,7 +562,11 @@ def main() -> None:
                 f"S9: recovery must restore normal scheduling ({statuses}, {keys})"
             print("S9 OK: the lapsed key stayed demoted and rejoined on recovery")
 
-            # ── S9b: every key lapsed → 503 without touching upstream ─────
+            # ── S9b: every key lapsed → still forwards to upstream ───────
+            # Lapsed verdicts are soft deprioritization: when nothing healthy
+            # exists, the proxy forwards to upstream so the provider stays
+            # authoritative (403 passes through; if renewed before the next
+            # poll, 200 succeeds immediately).
             previous = latest_attempts(db_path, "oc6-model")
             previous_id = previous[0] if previous else 0
             set_usage(db_path, lapsed_key, lapsed_snapshot())
@@ -570,20 +574,26 @@ def main() -> None:
             time.sleep(0.5)  # let the new snapshots hot-reload
             status, text = send(proxy_port, "tb-oc6", {
                 "stream": False, "model": "oc6-model",
-                "mock_marker": "s9b",
-                "messages": [{"role": "user", "content": "all lapsed"}]})
-            assert status == 503, (status, text)
-            assert "All upstream keys have an inactive subscription" in text, text
-            # The zero-usage row is persisted asynchronously; wait for the
-            # first row *after* the previous request instead of reading the
-            # previous request's row.
+                "mock_marker": "s9b-403", "mock_status": 403,
+                "messages": [{"role": "user", "content": "all lapsed 403"}]})
+            assert status == 403, (status, text)
             row = latest_attempts(db_path, "oc6-model", previous_id)
-            assert row is not None and row[1] == 0 and row[2] == [] \
-                and row[3] == [], f"S9b: no upstream attempt expected ({row})"
-            assert read_log(log_path, "s9b") == [], \
-                "S9b: a lapsed key must never reach the upstream"
-            # One subscription comes back: the healthy key serves again and
-            # the still-lapsed sibling stays out of the attempt chain.
+            assert row is not None and row[1] == 2 and row[2] == [403, 403], \
+                f"S9b: all-lapsed must still try upstream ({row})"
+            assert len(read_log(log_path, "s9b-403")) == 2, \
+                "S9b: all-lapsed must reach upstream instead of local 503"
+            # If the upstream actually allows the call (renewed before next
+            # poll), the request succeeds immediately.
+            status, text = send(proxy_port, "tb-oc6", {
+                "stream": False, "model": "oc6-model",
+                "mock_marker": "s9b-200",
+                "messages": [{"role": "user", "content": "all lapsed 200"}]})
+            assert status == 200, (status, text)
+            row = latest_attempts(db_path, "oc6-model", row[0])
+            assert row is not None and row[1] == 1 and row[2] == [200], \
+                f"S9b: renewed upstream must succeed immediately ({row})"
+            # One subscription comes back in usage snapshot: the healthy key
+            # serves again and the still-lapsed sibling stays bypassed.
             set_usage(db_path, lapse_sibling, usage_snapshot(20, 7200))
             time.sleep(0.5)
             status, _ = send(proxy_port, "tb-oc6", {
@@ -593,7 +603,7 @@ def main() -> None:
             assert status == 200 and statuses == [200] \
                 and keys == [lapse_sibling], \
                 f"S9b: only the recovered key may serve ({status}, {statuses}, {keys})"
-            print("S9b OK: all-lapsed is a local 503; recovery restores one key")
+            print("S9b OK: all-lapsed still forwards to upstream; recovery restores preference")
 
             # ── S10: month kill line overrides session affinity ───────────
             kill_p1, kill_p2 = kill_keys

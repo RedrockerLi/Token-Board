@@ -11,11 +11,36 @@ struct DnsResolution {
 /// queue entries, or block a request beyond that request's own deadline.
 class DnsResolver {
 public:
+    using LookupFn = std::function<std::pair<std::vector<std::string>,
+                                             std::string>(const std::string &)>;
+
     static DnsResolver &instance() {
         // Deliberately process-lifetime: joining a worker stuck inside an
         // uncancellable NSS module would otherwise hang graceful shutdown.
         static DnsResolver *resolver = new DnsResolver();
         return *resolver;
+    }
+
+    explicit DnsResolver(LookupFn lookup_fn = &default_lookup,
+                         size_t worker_count = DNS_WORKER_COUNT,
+                         int64_t success_ttl_ms = DNS_SUCCESS_TTL_MS,
+                         int64_t stale_retry_ms = DNS_STALE_RETRY_MS)
+        : lookup_fn_(std::move(lookup_fn)),
+          success_ttl_ms_(success_ttl_ms),
+          stale_retry_ms_(stale_retry_ms) {
+        workers_.reserve(worker_count);
+        for (size_t i = 0; i < worker_count; ++i)
+            workers_.emplace_back([this] { worker_loop(); });
+    }
+
+    ~DnsResolver() {
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            stop_ = true;
+        }
+        queue_cv_.notify_all();
+        for (auto &worker : workers_)
+            if (worker.joinable()) worker.join();
     }
 
     template <typename Canceled>
@@ -32,6 +57,8 @@ public:
         }
 
         std::unique_lock<std::mutex> lock(entry->mutex);
+        bool waited_for_lookup = false;
+        uint64_t start_generation = entry->generation;
         for (;;) {
             const int64_t now = now_ms();
             entry->last_access_ms = now;
@@ -44,39 +71,25 @@ public:
                                      "DNS deadline exceeded"};
             }
 
-            if (now < entry->expires_ms) {
-                if (entry->addresses.empty()) {
-                    return DnsResolution{DnsResolution::Status::Failed, {},
-                                         entry->error.empty()
-                                             ? "DNS lookup failed"
-                                             : entry->error};
-                }
+            if (now < entry->expires_ms && !entry->addresses.empty()) {
+                return DnsResolution{DnsResolution::Status::Ok,
+                                     ordered_addresses_locked(*entry, now), {}};
+            }
 
-                std::vector<std::string> available;
-                available.reserve(entry->addresses.size());
-                const size_t count = entry->addresses.size();
-                const size_t start = entry->next_address++ % count;
-                for (size_t i = 0; i < count; ++i) {
-                    const auto &address = entry->addresses[(start + i) % count];
-                    auto failed = entry->failed_until_ms.find(address);
-                    if (failed == entry->failed_until_ms.end() ||
-                        now >= failed->second)
-                        available.push_back(address);
-                }
-                if (!available.empty()) {
+            if (waited_for_lookup && entry->generation != start_generation) {
+                if (!entry->addresses.empty()) {
                     return DnsResolution{DnsResolution::Status::Ok,
-                                         std::move(available), {}};
+                                         ordered_addresses_locked(*entry, now),
+                                         {}};
                 }
-                // mark_failed() expires the entry when its last usable
-                // address fails, so reaching this state after a refresh means
-                // DNS returned only endpoints which are still in backoff.
-                // Do not create an unbounded refresh loop.
-                return DnsResolution{
-                    DnsResolution::Status::Failed, {},
-                    "All DNS addresses are temporarily unavailable"};
+                return DnsResolution{DnsResolution::Status::Failed, {},
+                                     entry->error.empty()
+                                         ? "DNS lookup failed"
+                                         : entry->error};
             }
 
             if (!entry->resolving) {
+                start_generation = entry->generation;
                 entry->resolving = true;
                 if (!enqueue(host, entry)) {
                     entry->resolving = false;
@@ -84,6 +97,7 @@ public:
                                          "DNS resolver queue is saturated"};
                 }
             }
+            waited_for_lookup = true;
 
             int64_t wait_ms = 10;
             if (deadline_ms != 0)
@@ -103,17 +117,18 @@ public:
             entry = it->second;
         }
         std::lock_guard<std::mutex> lock(entry->mutex);
-        entry->failed_until_ms[address] = now_ms() + DNS_ADDRESS_BACKOFF_MS;
+        const int64_t now = now_ms();
+        entry->failed_until_ms[address] = now + DNS_ADDRESS_BACKOFF_MS;
         if (!entry->addresses.empty() &&
+            now - entry->last_refresh_ms >= DNS_MIN_REFRESH_INTERVAL_MS &&
             std::all_of(entry->addresses.begin(), entry->addresses.end(),
                         [&](const std::string &candidate) {
                             auto it = entry->failed_until_ms.find(candidate);
                             return it != entry->failed_until_ms.end() &&
-                                   now_ms() < it->second;
+                                   now < it->second;
                         })) {
-            // Force one authoritative refresh in case the provider rotated
-            // its addresses. If it returns the same failed set, resolve()
-            // reports the backoff instead of refreshing forever.
+            // Force a DNS refresh in case the provider rotated its addresses,
+            // rate-limited so a down single-IP host cannot flood the resolver.
             entry->expires_ms = 0;
         }
     }
@@ -139,7 +154,10 @@ private:
         std::unordered_map<std::string, int64_t> failed_until_ms;
         std::string error;
         int64_t expires_ms = 0;
+        int64_t last_success_ms = 0;
+        int64_t last_refresh_ms = 0;
         int64_t last_access_ms = 0;
+        uint64_t generation = 0;
         size_t next_address = 0;
         bool resolving = false;
     };
@@ -149,9 +167,34 @@ private:
         std::shared_ptr<Entry> entry;
     };
 
-    DnsResolver() {
-        for (size_t i = 0; i < DNS_WORKER_COUNT; ++i)
-            std::thread([this] { worker_loop(); }).detach();
+    /// Healthy addresses first (rotated by next_address), followed by backed-off
+    /// addresses ordered by soonest expiry.  Backoff never turns into a local
+    /// refusal when every address is backed off (including single-IP hosts).
+    static std::vector<std::string> ordered_addresses_locked(
+        Entry &entry, int64_t now) {
+        std::vector<std::string> healthy;
+        std::vector<std::pair<int64_t, std::string>> backed_off;
+        const size_t count = entry.addresses.size();
+        healthy.reserve(count);
+        const size_t start = entry.next_address++ % count;
+        for (size_t i = 0; i < count; ++i) {
+            const auto &address = entry.addresses[(start + i) % count];
+            auto failed = entry.failed_until_ms.find(address);
+            if (failed == entry.failed_until_ms.end() ||
+                now >= failed->second) {
+                if (failed != entry.failed_until_ms.end())
+                    entry.failed_until_ms.erase(failed);
+                healthy.push_back(address);
+            } else {
+                backed_off.emplace_back(failed->second, address);
+            }
+        }
+        std::stable_sort(
+            backed_off.begin(), backed_off.end(),
+            [](const auto &a, const auto &b) { return a.first < b.first; });
+        for (auto &item : backed_off)
+            healthy.push_back(std::move(item.second));
+        return healthy;
     }
 
     std::shared_ptr<Entry> entry_for(const std::string &host) {
@@ -194,7 +237,7 @@ private:
     }
 
     static std::pair<std::vector<std::string>, std::string>
-    lookup(const std::string &host) {
+    default_lookup(const std::string &host) {
         struct addrinfo hints{};
         hints.ai_family = AF_UNSPEC;
         hints.ai_socktype = SOCK_STREAM;
@@ -226,38 +269,65 @@ private:
             Job job;
             {
                 std::unique_lock<std::mutex> lock(queue_mutex_);
-                queue_cv_.wait(lock, [&] { return !jobs_.empty(); });
+                queue_cv_.wait(lock, [&] { return stop_ || !jobs_.empty(); });
+                if (stop_ && jobs_.empty()) return;
                 job = std::move(jobs_.front());
                 jobs_.pop_front();
             }
 
-            auto resolved = lookup(job.host);
+            auto resolved = lookup_fn_(job.host);
             {
                 std::lock_guard<std::mutex> lock(job.entry->mutex);
-                job.entry->addresses = std::move(resolved.first);
-                job.entry->error = std::move(resolved.second);
-                std::unordered_set<std::string> current(
-                    job.entry->addresses.begin(), job.entry->addresses.end());
-                for (auto it = job.entry->failed_until_ms.begin();
-                     it != job.entry->failed_until_ms.end();) {
-                    if (current.find(it->first) == current.end())
-                        it = job.entry->failed_until_ms.erase(it);
-                    else
-                        ++it;
+                const int64_t completed_ms = now_ms();
+                job.entry->last_refresh_ms = completed_ms;
+                if (!resolved.first.empty()) {
+                    job.entry->addresses = std::move(resolved.first);
+                    job.entry->error.clear();
+                    job.entry->last_success_ms = completed_ms;
+                    std::unordered_set<std::string> current(
+                        job.entry->addresses.begin(),
+                        job.entry->addresses.end());
+                    for (auto it = job.entry->failed_until_ms.begin();
+                         it != job.entry->failed_until_ms.end();) {
+                        if (current.find(it->first) == current.end())
+                            it = job.entry->failed_until_ms.erase(it);
+                        else
+                            ++it;
+                    }
+                    job.entry->expires_ms = completed_ms + success_ttl_ms_;
+                    job.entry->next_address = 0;
+                } else if (!job.entry->addresses.empty() &&
+                           job.entry->last_success_ms > 0 &&
+                           completed_ms - job.entry->last_success_ms <=
+                               DNS_STALE_MAX_AGE_MS) {
+                    // Transient DNS failure on a known host: keep serving the
+                    // last valid addresses and retry the refresh shortly.
+                    job.entry->error = std::move(resolved.second);
+                    job.entry->expires_ms = completed_ms + stale_retry_ms_;
+                } else {
+                    // Cold failure (no recent addresses): never negative-cache,
+                    // so the next request gets a fresh lookup immediately.
+                    job.entry->addresses.clear();
+                    job.entry->failed_until_ms.clear();
+                    job.entry->error = std::move(resolved.second);
+                    job.entry->expires_ms = 0;
+                    job.entry->next_address = 0;
                 }
-                job.entry->expires_ms = now_ms() +
-                    (job.entry->addresses.empty() ? DNS_FAILURE_TTL_MS
-                                                  : DNS_SUCCESS_TTL_MS);
-                job.entry->next_address = 0;
+                ++job.entry->generation;
                 job.entry->resolving = false;
             }
             job.entry->cv.notify_all();
         }
     }
 
+    LookupFn lookup_fn_;
+    int64_t success_ttl_ms_ = DNS_SUCCESS_TTL_MS;
+    int64_t stale_retry_ms_ = DNS_STALE_RETRY_MS;
     std::mutex cache_mutex_;
     std::unordered_map<std::string, std::shared_ptr<Entry>> cache_;
     std::mutex queue_mutex_;
     std::condition_variable queue_cv_;
     std::deque<Job> jobs_;
+    bool stop_ = false;
+    std::vector<std::thread> workers_;
 };

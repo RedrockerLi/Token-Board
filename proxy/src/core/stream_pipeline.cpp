@@ -653,8 +653,7 @@ void ProxyServer::handle_streaming(
             const auto err = render_stream_error(
                 &codecs_.get(harness), final_result, attempts, last_timeout,
                 last_stream_error.is_null() ? json() : last_stream_error,
-                last_status, outcome.no_candidate_reason, nullptr,
-                outcome.no_candidate_retry_after);
+                last_status, outcome.no_candidate_reason, nullptr);
             const char *final_reason = proxy_stream_terminal_failure_reason(
                 outcome, final_result, last_stream_error);
             const std::string event_id = last_account_id

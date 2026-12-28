@@ -126,7 +126,7 @@ void ProxyServer::handle_embeddings(const httplib::Request &req,
         const char *reason = proxy_terminal_failure_reason(outcome, fwd);
         const int log_retry_after =
             outcome.no_candidate_reason == NoCandidateReason::kLocalCapacity
-                ? 1 : outcome.no_candidate_retry_after;
+                ? 1 : 0;
         const std::string event_id =
             enqueue_zero_usage(last_attempted ? last_attempted->account().id
                                               : ar.route.account_id,
@@ -149,8 +149,6 @@ void ProxyServer::handle_embeddings(const httplib::Request &req,
                     : std::string()));
         TerminalErrorOptions error_options;
         error_options.no_candidate_reason = outcome.no_candidate_reason;
-        error_options.no_candidate_retry_after =
-            outcome.no_candidate_retry_after;
         const auto err = render_terminal_error(
             codecs_.get(policy.client_format), &codecs_.get(policy.client_format),
             fwd, attempts, error_options);

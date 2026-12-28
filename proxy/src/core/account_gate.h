@@ -20,24 +20,27 @@
 /// cost ledger reads in_flight() so concurrent requests can see the
 /// allocations already in progress instead of piling onto the same key.
 ///
-/// Failure states are PER KEY SLOT and stay distinct by kind:
+/// Failure states are PER KEY SLOT, stay distinct by kind, and act as soft
+/// deprioritization hints (never hard local refusals): healthy keys are always
+/// tried first, while degraded keys remain available to the fallback pass when
+/// no healthy candidate can serve the request (including single-key routes).
 ///   - subscription quota cooldown: an explicit quota-exhaustion 429 on a
-///     plan key holds it until the trusted window reset (5h fallback when no
-///     reset is known); only evidence (a fresh usage observation, or the
-///     probe channel for keys without usage data) lifts it early, and only
-///     when that evidence postdates the cooldown it lifts (see
-///     clear_cooldown_if_current).
-///   - rate limit: an ordinary 429 holds the key for the upstream's
+///     plan key (or terminal billing/quota text on any key) demotes it until
+///     the trusted window reset (5h fallback when no reset is known); a real
+///     2xx completion, a fresh usage reset observation, or a 2xx probe lifts
+///     it early.
+///   - rate limit: an ordinary 429 demotes the key for the upstream's
 ///     Retry-After (60s default); a later success clears it.
-///   - auth error: 401/403 holds the key for 15 minutes; a later success
+///   - auth error: 401/403 demotes the key for 15 minutes; a later success
 ///     clears it.
-///   - provider fault: 5xx/timeouts hold the key for 30 seconds; a later
+///   - provider fault: 5xx/timeouts demote the key for 30 seconds; a later
 ///     success clears it.
 /// Ordinary request-level failures (400-class) never create state.
 ///
 /// `kSubscriptionLapsed` is not gate state: AttemptExecutor::acquire() returns
-/// it from the usage snapshot before consulting the gate.  The gate itself
-/// never produces it.
+/// it from the usage snapshot before consulting the gate so healthy siblings
+/// take traffic first, while the fallback pass still tries it when no healthy
+/// candidate exists.  The gate itself never produces it.
 ///
 /// Slots are never reclaimed solely because they are old: a healthy long
 /// stream must keep its reservation. Every successful acquire has a matching
@@ -53,7 +56,8 @@ public:
         kProviderFault,
         /// Fresh usage evidence says the upstream refused this key's
         /// subscription.  Produced by AttemptExecutor, not by the gate; the
-        /// key is excluded from this request without touching its state.
+        /// key is deferred behind healthy candidates and only tried in the
+        /// fallback pass when no healthy candidate can serve the request.
         kSubscriptionLapsed,
     };
 
@@ -113,6 +117,24 @@ public:
         return KeyAcquireResult::kAcquired;
     }
 
+    /// Acquire a concurrency slot regardless of advisory failure/cooldown
+    /// states.  Used by the fallback pass when no healthy candidate served the
+    /// request: local max_concurrency remains enforced, while cached failure
+    /// history never refuses a downstream request on its own.
+    KeyAcquireResult try_acquire_any(int key_slot_id, int max_per_key) {
+        auto &state = shard(key_slot_id);
+        std::lock_guard<std::mutex> lock(state.mutex);
+        auto it = state.count.find(key_slot_id);
+        const int current = it == state.count.end() ? 0 : it->second;
+        if (max_per_key > 0 && current >= max_per_key)
+            return KeyAcquireResult::kConcurrencyFull;
+        if (it == state.count.end())
+            state.count.emplace(key_slot_id, 1);
+        else
+            ++it->second;
+        return KeyAcquireResult::kAcquired;
+    }
+
     /// Free one concurrency slot (must be balanced with a successful
     /// acquire). Safe to call for untracked keys.
     void release(int key_slot_id) {
@@ -158,32 +180,32 @@ public:
         mark_avoid(key_slot_id, AvoidKind::kProviderFault, PROVIDER_FAULT_AVOID);
     }
 
-    /// A completed successful call clears the short-lived avoid states.  The
-    /// quota cooldown is never cleared here — only reset evidence may lift it
-    /// (and a slot inside the cooldown is skipped, so it cannot succeed).
+    /// A completed successful call is upstream ground truth and clears every
+    /// short-lived avoid and quota cooldown recorded on this slot.
     void note_success(int key_slot_id) {
         auto &state = shard(key_slot_id);
         std::lock_guard<std::mutex> lock(state.mutex);
         state.avoid.erase(key_slot_id);
+        state.cooldown_until.erase(key_slot_id);
+        state.cooldown_evidence.erase(key_slot_id);
     }
 
-    /// Remaining seconds of the slot's active rate-limit avoid (0 = none):
-    /// the executor reports the smallest value as the downstream Retry-After
-    /// when every candidate was rate limited.
-    int rate_limit_avoid_seconds(int key_slot_id) const {
+    /// Remaining seconds of an active quota cooldown (0 = none), used to order
+    /// cooling candidates by soonest recovery during the fallback pass.
+    int cooldown_remaining_seconds(int key_slot_id) const {
         auto &state = shard(key_slot_id);
         std::lock_guard<std::mutex> lock(state.mutex);
         const auto now = std::chrono::steady_clock::now();
-        auto it = state.avoid.find(key_slot_id);
-        if (it == state.avoid.end() || it->second.kind != AvoidKind::kRateLimit ||
-            now >= it->second.until)
-            return 0;
-        return remaining_seconds_locked(it->second, now);
+        auto it = state.cooldown_until.find(key_slot_id);
+        if (it == state.cooldown_until.end() || now >= it->second) return 0;
+        const auto remaining_ms = std::chrono::duration_cast<
+            std::chrono::milliseconds>(it->second - now).count();
+        return static_cast<int>(std::max<std::int64_t>(
+            1, (remaining_ms + 999) / 1000));
     }
 
-    /// Remaining seconds of any active short-lived avoid (0 = none).  The
-    /// executor reports the smallest value as the downstream Retry-After when
-    /// every candidate was skipped for an auth error or provider fault.
+    /// Remaining seconds of any active short-lived avoid (0 = none), used to
+    /// order degraded candidates by soonest recovery during the fallback pass.
     int avoid_remaining_seconds(int key_slot_id) const {
         auto &state = shard(key_slot_id);
         std::lock_guard<std::mutex> lock(state.mutex);

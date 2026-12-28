@@ -475,7 +475,7 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
         const char *reason = proxy_terminal_failure_reason(outcome, fwd);
         const int log_retry_after =
             outcome.no_candidate_reason == NoCandidateReason::kLocalCapacity
-                ? 1 : outcome.no_candidate_retry_after;
+                ? 1 : 0;
         const std::string event_id =
             enqueue_zero_usage(last_attempted ? last_attempted->account().id
                                               : ar.route.account_id,
@@ -496,8 +496,6 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
         // harness envelope (serialize_error_body).
         TerminalErrorOptions error_options;
         error_options.no_candidate_reason = outcome.no_candidate_reason;
-        error_options.no_candidate_retry_after =
-            outcome.no_candidate_retry_after;
         const auto err = render_terminal_error(
             harness_codec, &codecs_.get(used_upstream_fmt), fwd, attempts,
             error_options);

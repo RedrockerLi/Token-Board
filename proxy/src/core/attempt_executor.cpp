@@ -32,13 +32,27 @@ std::string attempt_error_text(const UpstreamClient::ForwardResult &result) {
     return result.error + ": " + excerpt;
 }
 
-// Remember the last failed exchange the proxy actually saw, so a request that
-// has to skip every candidate can still quote the upstream (04-C-19).  An
-// aborted exchange is not a usable answer, so client disconnects are ignored.
-void record_attempt_observation(const UpstreamClient::ForwardResult &result) {
-    if (result.success || result.client_disconnected) return;
-    record_upstream_error(result.status_code,
-                          result.body.empty() ? result.error : result.body);
+struct DeferredCandidate {
+    std::size_t candidate_index = 0;
+    AccountGate::KeyAcquireResult reason =
+        AccountGate::KeyAcquireResult::kProviderFault;
+    int remaining_seconds = 0;
+    bool skip_reported = false;
+    bool attempted = false;
+};
+
+int deferred_severity(AccountGate::KeyAcquireResult reason) noexcept {
+    switch (reason) {
+        case AccountGate::KeyAcquireResult::kProviderFault: return 0;
+        case AccountGate::KeyAcquireResult::kRateLimited: return 1;
+        case AccountGate::KeyAcquireResult::kAuthError: return 2;
+        case AccountGate::KeyAcquireResult::kSubscriptionCooldown: return 3;
+        case AccountGate::KeyAcquireResult::kSubscriptionLapsed: return 4;
+        case AccountGate::KeyAcquireResult::kAcquired:
+        case AccountGate::KeyAcquireResult::kConcurrencyFull:
+            return 5;
+    }
+    return 5;
 }
 
 Database::AttemptInfo to_attempt(const UpstreamCandidate &candidate,
@@ -58,18 +72,15 @@ Database::AttemptInfo to_attempt(const UpstreamCandidate &candidate,
     out.lease_wait_ms = result.lease_wait_ms;
     out.first_byte_ms = result.first_byte_ms;
     out.connection_reused = result.connection_reused;
-    record_attempt_observation(result);
     return out;
 }
 }  // namespace
 
 AccountGate::KeyAcquireResult AttemptExecutor::acquire(
     const UpstreamCandidate &candidate) const {
-    // A fresh "subscription inactive" verdict is a hard exclusion: the
-    // upstream already refused the key, so spending a request attempt (and
-    // then a 15-minute auth avoid) only delays the real fallback.  The poller
-    // keeps observing the key and a later "active" verdict puts it back into
-    // the candidate set on the next routing reload.
+    // A fresh "subscription inactive" verdict demotes the key behind healthy
+    // siblings during Pass 1; Pass 2 still tries it when no healthy candidate
+    // can serve the request so the upstream stays authoritative.
     if (candidate_subscription_lapsed(candidate, wall_now_epoch()))
         return AccountGate::KeyAcquireResult::kSubscriptionLapsed;
     return gate_.try_acquire_eligible(candidate.key_slot_id,
@@ -82,10 +93,8 @@ void AttemptExecutor::complete(
     const int slot = candidate.key_slot_id;
     const std::int64_t now = wall_now_epoch();
     if (result.success) {
-        // A completed call is ground truth that clears the short-lived
-        // failure states; the quota cooldown is only lifted by reset
-        // evidence (a slot inside the cooldown is skipped and cannot
-        // succeed here).
+        // A completed call is upstream ground truth and clears every failure
+        // and cooldown state on this slot.
         gate_.note_success(slot);
     } else if (result.status_code == 429 &&
                (result.usage_limit_terminal ||
@@ -179,47 +188,24 @@ AttemptOutcome AttemptExecutor::run(
     const CandidateSkipped &candidate_skipped) const {
     AttemptOutcome outcome;
     bool saw_concurrency_full = false;
-    bool saw_subscription_cooldown = false;
-    bool saw_rate_limited = false;
-    bool saw_key_unavailable = false;
-    bool saw_subscription_lapsed = false;
-    int min_rate_avoid = 0;
-    int min_any_avoid = 0;
-    for (std::size_t position = 0; position < order.size(); ++position) {
-        const std::size_t index = order[position];
-        if (index >= candidates.size()) continue;
-        const auto &candidate = candidates[index];
-        const auto acquire_result = acquire(candidate);
-        if (acquire_result != AccountGate::KeyAcquireResult::kAcquired) {
-            if (candidate_skipped)
-                candidate_skipped(candidate, acquire_result);
-            saw_concurrency_full = saw_concurrency_full ||
-                acquire_result == AccountGate::KeyAcquireResult::kConcurrencyFull;
-            saw_subscription_cooldown = saw_subscription_cooldown ||
-                acquire_result == AccountGate::KeyAcquireResult::kSubscriptionCooldown;
-            if (acquire_result == AccountGate::KeyAcquireResult::kRateLimited) {
-                saw_rate_limited = true;
-                const int wait =
-                    gate_.rate_limit_avoid_seconds(candidate.key_slot_id);
-                if (wait > 0 && (min_rate_avoid == 0 || wait < min_rate_avoid))
-                    min_rate_avoid = wait;
-            } else if (acquire_result == AccountGate::KeyAcquireResult::kAuthError ||
-                       acquire_result ==
-                           AccountGate::KeyAcquireResult::kProviderFault) {
-                saw_key_unavailable = true;
-                const int wait =
-                    gate_.avoid_remaining_seconds(candidate.key_slot_id);
-                if (wait > 0 && (min_any_avoid == 0 || wait < min_any_avoid))
-                    min_any_avoid = wait;
-            } else if (acquire_result ==
-                       AccountGate::KeyAcquireResult::kSubscriptionLapsed) {
-                saw_subscription_lapsed = true;
-            }
-            continue;
+    bool stop_loop = false;
+    std::vector<DeferredCandidate> deferred;
+    deferred.reserve(order.size());
+
+    auto flush_deferred_skips = [&](bool skip_attempted) {
+        if (!candidate_skipped) return;
+        for (auto &entry : deferred) {
+            if (entry.skip_reported) continue;
+            if (skip_attempted && entry.attempted) continue;
+            entry.skip_reported = true;
+            candidate_skipped(candidates[entry.candidate_index], entry.reason);
         }
-        // The lease releases the slot if this iteration unwinds (an exception
-        // inside a forward callback); complete() releases it on the normal
-        // paths and the lease is disarmed afterwards.
+    };
+
+    // Execute one acquired slot (owned by GateLease until complete() releases
+    // it).  Returns true when the caller may try another candidate.
+    auto run_acquired = [&](const UpstreamCandidate &candidate,
+                            std::size_t index, bool has_next) -> bool {
         GateLease lease(gate_, candidate.key_slot_id);
 
         const auto now = std::chrono::steady_clock::now();
@@ -238,7 +224,7 @@ AttemptOutcome AttemptExecutor::run(
                 attempt_failed(
                     AttemptRequest{candidate, index, remaining}, outcome.result,
                     outcome.attempts.size() + 1, false);
-            break;
+            return false;
         }
 
         outcome.result = forward(AttemptRequest{candidate, index, remaining});
@@ -261,9 +247,6 @@ AttemptOutcome AttemptExecutor::run(
                 std::chrono::milliseconds(kOpaqueModel400BackoffMs));
             if (remaining_budget_ms(deadline) > 0 &&
                 !disconnected(outcome.result)) {
-                // Log the first 400 only after the sleep and budget recheck,
-                // so retrying=1 is truthful rather than a promise the budget
-                // or a disconnect may break.
                 if (attempt_failed) {
                     attempt_failed(
                         AttemptRequest{candidate, index, remaining},
@@ -291,35 +274,93 @@ AttemptOutcome AttemptExecutor::run(
         // A same-key retry is terminal: even a retryable status on the second
         // attempt must not fall through to another key.
         const bool retry = !same_key_retried &&
-            should_retry(outcome.result, downstream_gone,
-                         position + 1 < order.size());
+            should_retry(outcome.result, downstream_gone, has_next);
         if (!outcome.successful && attempt_failed &&
             outcome.attempts.size() > logged_attempts)
             attempt_failed(AttemptRequest{candidate, index,
                                           terminal_remaining},
                            outcome.result, outcome.attempts.size(), retry);
-        if (retry) continue;
+        if (retry) return true;
         outcome.used = &candidate;
-        break;
+        return false;
+    };
+
+    // Pass 1: try healthy candidates first in candidate_order().  Candidates
+    // carrying advisory failure/cooldown/lapsed states are deferred rather
+    // than rejected so multi-key routes steer around them while single-key or
+    // all-degraded routes still reach the upstream in Pass 2.
+    for (std::size_t position = 0; position < order.size(); ++position) {
+        const std::size_t index = order[position];
+        if (index >= candidates.size()) continue;
+        const auto &candidate = candidates[index];
+        const auto acquire_result = acquire(candidate);
+        if (acquire_result == AccountGate::KeyAcquireResult::kConcurrencyFull) {
+            saw_concurrency_full = true;
+            if (candidate_skipped) candidate_skipped(candidate, acquire_result);
+            continue;
+        }
+        if (acquire_result != AccountGate::KeyAcquireResult::kAcquired) {
+            const int wait =
+                acquire_result ==
+                        AccountGate::KeyAcquireResult::kSubscriptionCooldown
+                    ? gate_.cooldown_remaining_seconds(candidate.key_slot_id)
+                : acquire_result ==
+                        AccountGate::KeyAcquireResult::kSubscriptionLapsed
+                    ? 0
+                    : gate_.avoid_remaining_seconds(candidate.key_slot_id);
+            deferred.push_back(DeferredCandidate{index, acquire_result, wait});
+            continue;
+        }
+        // A healthy candidate is taking precedence over earlier deferred keys:
+        // report those bypassed keys now so skip telemetry reflects it.
+        flush_deferred_skips(/*skip_attempted=*/false);
+        const bool has_next = (position + 1 < order.size()) || !deferred.empty();
+        if (!run_acquired(candidate, index, has_next)) {
+            stop_loop = true;
+            break;
+        }
     }
+
+    // Pass 2: fallback over deferred candidates when Pass 1 did not finish the
+    // request.  Least severe (transient faults) and soonest-recovering keys
+    // lead; local max_concurrency remains enforced.
+    if (!stop_loop && !deferred.empty()) {
+        std::stable_sort(
+            deferred.begin(), deferred.end(),
+            [](const DeferredCandidate &a, const DeferredCandidate &b) {
+                const int sa = deferred_severity(a.reason);
+                const int sb = deferred_severity(b.reason);
+                if (sa != sb) return sa < sb;
+                return a.remaining_seconds < b.remaining_seconds;
+            });
+        for (std::size_t pos = 0; pos < deferred.size(); ++pos) {
+            auto &entry = deferred[pos];
+            const auto &candidate = candidates[entry.candidate_index];
+            const auto acquire_result = gate_.try_acquire_any(
+                candidate.key_slot_id, candidate.account().max_concurrency);
+            if (acquire_result != AccountGate::KeyAcquireResult::kAcquired) {
+                saw_concurrency_full = saw_concurrency_full ||
+                    acquire_result ==
+                        AccountGate::KeyAcquireResult::kConcurrencyFull;
+                if (candidate_skipped)
+                    candidate_skipped(candidate, acquire_result);
+                continue;
+            }
+            entry.attempted = true;
+            const bool has_next = pos + 1 < deferred.size();
+            if (!run_acquired(candidate, entry.candidate_index, has_next)) {
+                stop_loop = true;
+                break;
+            }
+        }
+    }
+
+    flush_deferred_skips(/*skip_attempted=*/true);
+
     if (outcome.attempts.empty() && !outcome.budget_exhausted) {
         outcome.no_candidate_reason = saw_concurrency_full
             ? NoCandidateReason::kLocalCapacity
-            : saw_subscription_cooldown
-                ? NoCandidateReason::kProviderQuotaCooldown
-                : saw_rate_limited
-                    ? NoCandidateReason::kKeyRateLimited
-                    : saw_key_unavailable
-                        ? NoCandidateReason::kKeyUnavailable
-                        : saw_subscription_lapsed
-                            ? NoCandidateReason::kSubscriptionLapsed
-                            : NoCandidateReason::kNone;
-        // The 429 path keeps its historical "nearest rate-limit expiry"
-        // meaning; the generic-unavailable path reports the nearest
-        // auth/provider avoid.  Mixing both minima would let a large
-        // auth avoid understate a rate-limit wait (or vice versa).
-        outcome.no_candidate_retry_after =
-            saw_rate_limited ? min_rate_avoid : min_any_avoid;
+            : NoCandidateReason::kNone;
     }
     return outcome;
 }

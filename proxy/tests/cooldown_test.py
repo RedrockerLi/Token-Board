@@ -7,9 +7,12 @@ root), and asserts the request_attempts chain for each scenario:
 
   A1  GoUsageLimitError 429 on plan key1 → key1 cools down; same-request
       falls to key2, and a subsequent request skips key1 entirely.
-  A1b plain 429 (no GoUsageLimitError) on a single key → the key holds a
-      short rate-limit avoid (honoring Retry-After): the immediate retry is
-      a fast local 429, and the key is tried again once the avoid expires.
+  A1b plain 429 on a single key → the proxy never refuses downstream on a
+      single-key route: the immediate follow-up still reaches upstream and
+      succeeds as soon as upstream answers 200.
+  A1c plain 429 on one key of a two-key route → the rate-limited key is
+      deprioritized behind the healthy sibling during Retry-After, then
+      rejoins once the avoid expires.
   A2  both plan keys GoUsageLimitError → both cool down; requests fall to the
       Deepseek-API fallback and later skip both plan keys.
 
@@ -133,6 +136,8 @@ def main() -> None:
             # back-fill base_url (accounts were inserted with "" then updated)
             build_scenario(conn, "tb-a1", "a1-model", ["sk-a1-p1", "sk-a1-p2"], "sk-a1-d")
             build_scenario(conn, "tb-a1b", "a1b-model", ["sk-a1b-p1"], None)
+            _, a1c_plan_keys, _ = build_scenario(
+                conn, "tb-a1c", "a1c-model", ["sk-a1c-p1", "sk-a1c-p2"], None)
             build_scenario(conn, "tb-a2", "a2-model", ["sk-a2-p1", "sk-a2-p2"], "sk-a2-d")
             conn.execute("UPDATE upstreams SET base_url=?", (base_url,))
             conn.commit()
@@ -168,29 +173,55 @@ def main() -> None:
             print("A1 OK: GoUsageLimitError key1 -> cooldown, fallback key2, "
                   f"skip on next request (chain1={st1}, chain2={st2})")
 
-            # ── A1b: a plain 429 holds the key for a short rate-limit avoid ──
-            # Distinct from the retained quota cooldown above: the hold
-            # honors the upstream's Retry-After and clears on the next
-            # successful call.
+            # ── A1b: single key plain 429 never causes a local 0-attempt 429 ──
             send(proxy_port, "tb-a1b", {**common, "model": "a1b-model",
                 "mock_status_by_key": {"sk-a1b-p1": 429},
-                "mock_retry_after": 1})
+                "mock_retry_after": 60})
             rid, n1, st1, _ = latest_attempts(db_path, "a1b-model")
             assert n1 == 1 and st1 == [429], f"A1b req1 {n1=} {st1}"
 
             status = send(proxy_port, "tb-a1b", {**common, "model": "a1b-model"})
             rid2, n2, st2, _ = latest_attempts(db_path, "a1b-model", rid)
-            assert n2 == 0 and st2 == [], \
-                f"A1b req2 must be a fast local 429: {n2=} {st2}"
-            assert status == 429, f"A1b req2 status {status}"
+            assert status == 200 and n2 == 1 and st2 == [200], \
+                f"A1b req2 must still reach upstream on single-key route: {status=} {n2=} {st2}"
+            print(f"A1b OK: single-key plain 429 still forwards immediately "
+                  f"(chain1={st1}, chain2={st2})")
 
-            time.sleep(1.2)  # past the Retry-After the 429 carried
-            send(proxy_port, "tb-a1b", {**common, "model": "a1b-model"})
-            _, n3, st3, _ = latest_attempts(db_path, "a1b-model", rid2)
-            assert n3 == 1 and st3 == [200], \
-                f"A1b req3 must retry key1 after the avoid expires: {n3=} {st3}"
-            print("A1b OK: plain 429 holds a short Retry-After avoid, then "
-                  f"expires (chain1={st1}, chain2=[] fast 429, chain3={st3})")
+            # ── A1c: multi-key plain 429 deprioritizes key1 behind healthy key2 ──
+            # First request may start on either key via RR; fail key1 so key1
+            # takes the 1s Retry-After avoid while key2 serves.
+            a1c_k1, a1c_k2 = a1c_plan_keys
+            rid_c = 0
+            for _ in range(2):
+                send(proxy_port, "tb-a1c", {**common, "model": "a1c-model",
+                    "mock_status_by_key": {"sk-a1c-p1": 429, "sk-a1c-p2": 200},
+                    "mock_retry_after": 1})
+                rid_c, _, st_c, keys_c = latest_attempts(
+                    db_path, "a1c-model", rid_c)
+                if a1c_k1 in keys_c:
+                    break
+            assert a1c_k1 in keys_c, f"A1c never hit key1: {keys_c}"
+
+            for _ in range(2):
+                status = send(proxy_port, "tb-a1c", {**common, "model": "a1c-model"})
+                rid_c, n_c, st_c, keys_c = latest_attempts(
+                    db_path, "a1c-model", rid_c)
+                assert status == 200 and n_c == 1 and keys_c == [a1c_k2], \
+                    f"A1c must bypass rate-limited key1 while key2 is healthy: {st_c} {keys_c}"
+
+            time.sleep(1.2)  # past Retry-After=1: key1 rejoins healthy pool
+            saw_k1 = False
+            for _ in range(3):
+                status = send(proxy_port, "tb-a1c", {**common, "model": "a1c-model"})
+                rid_c, _, st_c, keys_c = latest_attempts(
+                    db_path, "a1c-model", rid_c)
+                assert status == 200 and st_c == [200]
+                if keys_c == [a1c_k1]:
+                    saw_k1 = True
+                    break
+            assert saw_k1, "A1c key1 must rejoin healthy pool after avoid expires"
+            print("A1c OK: multi-key plain 429 bypasses key1 during Retry-After, "
+                  "then restores it")
 
             # ── A2: both plan keys GoUsageLimit → fall to Deepseek-API ──
             send(proxy_port, "tb-a2", {**common, "model": "a2-model",

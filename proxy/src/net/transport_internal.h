@@ -47,7 +47,9 @@ namespace tb_transport {
 constexpr int NO_TIMEOUT_SECS = 24 * 3600;
 constexpr int DEFAULT_CONNECT_TIMEOUT_SECS = 10;
 constexpr int64_t DNS_SUCCESS_TTL_MS = 60 * 1000;
-constexpr int64_t DNS_FAILURE_TTL_MS = 5 * 1000;
+constexpr int64_t DNS_STALE_MAX_AGE_MS = 10 * 60 * 1000;
+constexpr int64_t DNS_STALE_RETRY_MS = 5 * 1000;
+constexpr int64_t DNS_MIN_REFRESH_INTERVAL_MS = 5 * 1000;
 constexpr int64_t DNS_ADDRESS_BACKOFF_MS = 15 * 1000;
 constexpr size_t DNS_CACHE_MAX_HOSTS = 256;
 constexpr size_t DNS_QUEUE_MAX = 64;

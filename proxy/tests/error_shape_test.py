@@ -152,11 +152,12 @@ def main() -> None:
         try:
             from v1_fixture import add_plain_route, add_upstream
 
-            def plain(key: str, name: str, *,
+            def plain(keys, name: str, *,
                       recurring: bool = False, api_format: str = "openai",
                       max_concurrency: int = 64):
+                key_list = [keys] if isinstance(keys, str) else list(keys)
                 account_id, up, _ = add_upstream(
-                    conn, name, base_url, [key], recurring=recurring,
+                    conn, name, base_url, key_list, recurring=recurring,
                     api_format=api_format, max_concurrency=max_concurrency)
                 add_plain_route(conn, f"tb-{name}", name, up, account_id,
                                 model_pattern="*")
@@ -171,7 +172,8 @@ def main() -> None:
             plain("sk-chat-stream", "chatstream")
             plain("sk-chat-cap", "chatcap", max_concurrency=1)
             plain("sk-chat-busy", "chatbusy", recurring=True)
-            plain("sk-anth-busy", "anthbusy", recurring=True, api_format="anthropic")
+            plain(["sk-anth-busy-1", "sk-anth-busy-2"], "anthbusy",
+                  recurring=True, api_format="anthropic")
             plain("sk-emb-500", "emb500")
             plain("sk-emb-busy", "embbusy", recurring=True)
             _, mod500_up = plain("sk-mod-500", "mod500")
@@ -293,27 +295,14 @@ def main() -> None:
             assert b"timeout_error" in raw, raw
             print("3 OK: streaming timeout -> 504 + Connection: close")
 
-            # A proxy-generated 504 is a provider fault: the key takes a
-            # short avoid so the immediate retry cannot hammer the upstream
-            # that just failed to answer, and the client gets a fast,
-            # explicit 503 instead.
-            status, body, headers = send(
+            # A proxy-generated 504 records a soft provider fault, never a hard
+            # local refusal: on a single-key route the immediate follow-up
+            # still reaches upstream and succeeds once upstream is healthy.
+            status, body, _ = send(
                 proxy_port, "POST", "/v1/chat/completions", "tb-chatstream",
                 {**chat, "model": "chatstream-model", "stream": False})
-            assert status == 503, f"post-timeout request: {status} {body}"
-            retry_after = headers.get("Retry-After")
-            assert retry_after is not None and 20 <= int(retry_after) <= 30, \
-                headers
-            assert body["error"]["type"] == "service_unavailable", body
-            # 04-C-19: code/type stay contractual; the message keeps its
-            # synthesized prefix and must now quote the last upstream response
-            # so an operator can see what actually failed.
-            message = body["error"]["message"]
-            assert message.startswith(
-                "All upstream keys are temporarily unavailable"), body
-            assert "Last upstream" in message, body
-            print("3b OK: proxy timeout -> provider-fault avoid with the real "
-                  f"Retry-After ({retry_after}s), not a 1s re-hammer")
+            assert status == 200, f"post-timeout single-key request: {status} {body}"
+            print("3b OK: post-timeout single-key request still reaches upstream -> 200")
 
             # Local per-key capacity is a proxy resource condition, not an
             # upstream rate limit: it returns 503 while the slot is occupied.
@@ -346,41 +335,57 @@ def main() -> None:
             assert status == 200, (status, body)
             print("3c OK: local key capacity -> 503 + Retry-After, then releases")
 
-            # ── 4. Streaming all-candidates-busy → 429 ──
+            # ── 4. Streaming single-key after quota 429 still reaches upstream ──
             send_stream(
                 proxy_port, "/v1/chat/completions", "tb-chatbusy",
                 {**chat, "model": "chatbusy-model", "stream": True,
                  "mock_status": 429, "mock_error_type": "GoUsageLimitError"},
                 timeout=10)
-            status, raw, headers = send_stream(
+            status, raw, _ = send_stream(
+                proxy_port, "/v1/chat/completions", "tb-chatbusy",
+                {**chat, "model": "chatbusy-model", "stream": True,
+                 "mock_status": 429, "mock_error_type": "GoUsageLimitError"},
+                timeout=10)
+            assert status == 429, (
+                f"stream upstream 429 status {status}: raw={raw!r}")
+            status, raw, _ = send_stream(
                 proxy_port, "/v1/chat/completions", "tb-chatbusy",
                 {**chat, "model": "chatbusy-model", "stream": True},
                 timeout=10)
-            assert status == 429, (
-                f"stream busy status {status}: headers={headers}, raw={raw!r}")
-            assert b"rate_limit_error" in raw, raw
-            print("4 OK: streaming all-candidates-busy -> 429")
+            assert status == 200, (
+                f"stream recovery status {status}: raw={raw!r}")
+            print("4 OK: single-key streaming after quota 429 still forwards & recovers")
 
-            # ── 5. Anthropic chat busy-429 → Anthropic envelope ──
-            # Req1: a recurring key answers 429 GoUsageLimitError → 5h cooldown.
-            send(proxy_port, "POST", "/v1/messages", "tb-anthbusy",
-                 {"model": "anthbusy-model", "messages": chat["messages"],
-                  "mock_status": 429, "mock_error_type": "GoUsageLimitError"})
-            status, body, _ = send(proxy_port, "POST", "/v1/messages",
-                "tb-anthbusy", {"model": "anthbusy-model",
-                                "messages": chat["messages"]})
-            assert status == 429, f"anth busy status {status}"
-            # 04-C-19: the envelope shape, code and type stay contractual; the
-            # message must carry the last upstream response instead of being a
-            # bare synthetic line.
-            assert body["type"] == "error", body
-            assert body["error"]["code"] == 429, body
-            assert body["error"]["type"] == "rate_limit_error", body
-            message = body["error"]["message"]
-            assert message.startswith(
-                "All upstream keys are in provider quota cooldown"), body
-            assert "Last upstream" in message, body
-            print(f"5 OK: Anthropic chat busy-429 envelope -> {body}")
+            # ── 5. Anthropic multi-key: cooled key1 is skipped in favor of key2 ──
+            # Pin key1 so a startup cooldown probe cannot clear it before the
+            # follow-up request verifies candidate_selection skip logging.
+            ctrl(upstream_port, {"set": {"sk-anth-busy-1": 429}})
+            # Send twice to cover both RR start parities so key1 is guaranteed
+            # to observe GoUsageLimitError 429 and enter the 5h cooldown.
+            for _ in range(2):
+                status, _, _ = send(proxy_port, "POST", "/v1/messages", "tb-anthbusy",
+                     {"model": "anthbusy-model", "messages": chat["messages"],
+                      "mock_status_by_key": {"sk-anth-busy-1": 429,
+                                             "sk-anth-busy-2": 200},
+                      "mock_error_type_by_key": {
+                          "sk-anth-busy-1": "GoUsageLimitError"}})
+                assert status == 200, status
+            # Send twice to cover both RR start parities so at least one
+            # request starts at cooled key1, bypasses it
+            # (phase=candidate_selection reason=provider_quota_cooldown), and
+            # hits healthy key2's non-retryable 400 (terminal log carries
+            # skipped=1 skip_reasons=provider_quota_cooldown:1).
+            for _ in range(2):
+                status, body, _ = send(proxy_port, "POST", "/v1/messages",
+                    "tb-anthbusy", {"model": "anthbusy-model",
+                                    "messages": chat["messages"],
+                                    "mock_status_by_key": {"sk-anth-busy-2": 400},
+                                    "mock_error_body": {
+                                        "type": "error",
+                                        "error": {"type": "invalid_request_error",
+                                                  "message": "bad anth request"}}})
+                assert status == 400, f"anth skip-then-400 status {status}: {body}"
+            print(f"5 OK: Anthropic multi-key skips cooled key1 -> {body}")
 
             # ── 6. Embeddings used-failure 500 → structured, no "Upstream error:" ──
             status, body, _ = send(proxy_port, "POST", "/v1/embeddings",
@@ -392,20 +397,15 @@ def main() -> None:
             assert "Upstream error" not in json.dumps(body)
             print(f"6 OK: embeddings used-failure 500 structured -> {body}")
 
-            # ── 7. Embeddings busy-429 (recurring key cooled) ──
-            send(proxy_port, "POST", "/v1/embeddings", "tb-embbusy",
+            # ── 7. Embeddings single-key after quota 429 still forwards ──
+            status, _, _ = send(proxy_port, "POST", "/v1/embeddings", "tb-embbusy",
                  {"model": "embbusy-model", "input": "hi",
                   "mock_status": 429, "mock_error_type": "GoUsageLimitError"})
+            assert status == 429, status
             status, body, _ = send(proxy_port, "POST", "/v1/embeddings",
                 "tb-embbusy", {"model": "embbusy-model", "input": "hi"})
-            assert status == 429, f"emb busy status {status}"
-            assert body["error"]["code"] == 429, body
-            assert body["error"]["type"] == "rate_limit_error", body
-            message = body["error"]["message"]
-            assert message.startswith(
-                "All upstream keys are in provider quota cooldown"), body
-            assert "Last upstream" in message, body
-            print(f"7 OK: embeddings busy-429 -> {body}")
+            assert status == 200, f"emb recovery status {status}: {body}"
+            print("7 OK: embeddings single-key after quota 429 forwards & recovers")
 
             # ── 8. Models is a local catalog read: the stored catalog is
             #       served, the upstream is never contacted (the pinned 429

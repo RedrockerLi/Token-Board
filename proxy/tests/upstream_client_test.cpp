@@ -1,3 +1,4 @@
+#include "transport_internal.h"
 #include "upstream_client.h"
 
 #define CPPHTTPLIB_OPENSSL_SUPPORT
@@ -340,6 +341,110 @@ int main() {
         peer.join();
         ::close(listener);
         assert(connections.load() == 2);
+    }
+
+    // ── DnsResolver soft address backoff, stale-on-error, no negative cache ──
+    {
+        std::atomic<int> multi_calls{0};
+        DnsResolver multi_resolver(
+            [&](const std::string &) {
+                multi_calls.fetch_add(1, std::memory_order_relaxed);
+                return std::make_pair(
+                    std::vector<std::string>{"10.0.0.1", "10.0.0.2"},
+                    std::string());
+            },
+            1);
+        const auto r1 = multi_resolver.resolve("multi.test", now_ms() + 2000,
+                                               [] { return false; });
+        assert(r1.status == DnsResolution::Status::Ok);
+        assert(r1.addresses.size() == 2);
+
+        // Mark 10.0.0.1 failed: healthy 10.0.0.2 leads, 10.0.0.1 stays as fallback.
+        multi_resolver.mark_failed("multi.test", "10.0.0.1");
+        const auto r2 = multi_resolver.resolve("multi.test", now_ms() + 2000,
+                                               [] { return false; });
+        assert(r2.status == DnsResolution::Status::Ok);
+        assert(r2.addresses.size() == 2);
+        assert(r2.addresses[0] == "10.0.0.2" && r2.addresses[1] == "10.0.0.1");
+
+        // Mark 10.0.0.2 failed later: both are backed off, yet resolve() still
+        // returns Status::Ok ordered by earliest expiry (10.0.0.1 before 10.0.0.2).
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        multi_resolver.mark_failed("multi.test", "10.0.0.2");
+        const auto r3 = multi_resolver.resolve("multi.test", now_ms() + 2000,
+                                               [] { return false; });
+        assert(r3.status == DnsResolution::Status::Ok);
+        assert(r3.addresses.size() == 2);
+        assert(r3.addresses[0] == "10.0.0.1" && r3.addresses[1] == "10.0.0.2");
+    }
+    {
+        // Single-IP host: marking the only IP failed must never fabricate a
+        // local "All DNS addresses are temporarily unavailable" refusal.
+        DnsResolver single_resolver(
+            [](const std::string &) {
+                return std::make_pair(std::vector<std::string>{"10.0.0.9"},
+                                      std::string());
+            },
+            1);
+        const auto s1 = single_resolver.resolve("single.test", now_ms() + 2000,
+                                                [] { return false; });
+        assert(s1.status == DnsResolution::Status::Ok &&
+               s1.addresses == std::vector<std::string>{"10.0.0.9"});
+        single_resolver.mark_failed("single.test", "10.0.0.9");
+        const auto s2 = single_resolver.resolve("single.test", now_ms() + 2000,
+                                                [] { return false; });
+        assert(s2.status == DnsResolution::Status::Ok &&
+               s2.addresses == std::vector<std::string>{"10.0.0.9"});
+    }
+    {
+        // Transient DNS failure on a known host preserves stale valid IPs
+        // instead of wiping them out.
+        std::atomic<bool> fail_dns{false};
+        std::atomic<int> calls{0};
+        DnsResolver stale_resolver(
+            [&](const std::string &) {
+                calls.fetch_add(1, std::memory_order_relaxed);
+                if (fail_dns.load(std::memory_order_acquire))
+                    return std::make_pair(std::vector<std::string>{},
+                                          std::string("temporary DNS failure"));
+                return std::make_pair(std::vector<std::string>{"10.0.0.42"},
+                                      std::string());
+            },
+            1, /*success_ttl_ms=*/30, /*stale_retry_ms=*/30);
+        const auto ok = stale_resolver.resolve("stale.test", now_ms() + 2000,
+                                               [] { return false; });
+        assert(ok.status == DnsResolution::Status::Ok &&
+               ok.addresses == std::vector<std::string>{"10.0.0.42"});
+        fail_dns.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        const auto during_glitch = stale_resolver.resolve(
+            "stale.test", now_ms() + 2000, [] { return false; });
+        assert(calls.load() >= 2);
+        assert(during_glitch.status == DnsResolution::Status::Ok &&
+               during_glitch.addresses == std::vector<std::string>{"10.0.0.42"});
+    }
+    {
+        // Cold DNS failure is never negative-cached: the immediate next call
+        // gets a fresh lookup and succeeds as soon as DNS recovers.
+        std::atomic<int> attempts{0};
+        DnsResolver cold_resolver(
+            [&](const std::string &) {
+                const int n = attempts.fetch_add(1, std::memory_order_relaxed);
+                if (n == 0)
+                    return std::make_pair(std::vector<std::string>{},
+                                          std::string("NXDOMAIN transient"));
+                return std::make_pair(std::vector<std::string>{"10.0.0.77"},
+                                      std::string());
+            },
+            1);
+        const auto fail = cold_resolver.resolve("cold.test", now_ms() + 2000,
+                                                [] { return false; });
+        assert(fail.status == DnsResolution::Status::Failed);
+        const auto recover = cold_resolver.resolve("cold.test", now_ms() + 2000,
+                                                   [] { return false; });
+        assert(recover.status == DnsResolution::Status::Ok &&
+               recover.addresses == std::vector<std::string>{"10.0.0.77"});
+        assert(attempts.load() == 2);
     }
 
     server.stop();

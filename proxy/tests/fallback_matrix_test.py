@@ -4,9 +4,12 @@
 Drives the real proxy with an aggregate topology (plan account with two keys
 + Deepseek-API fallback) and asserts the request_attempts chains:
 
-  A3  no fallback account: all plan keys cooled → fast 429 with 0 attempts.
-  A4  a fallback 502 gives that key a short provider-fault avoid; the
-      immediate retry is a fast 429 with 0 attempts.
+  A3  no fallback account: all plan keys cooled → next request still reaches
+      upstream (never locally refused with 0 attempts); upstream 429 passes
+      through and recovery 200 clears the cooldown.
+  A4  plan keys in quota cooldown + deepseek fallback in 30s provider-fault
+      avoid → Pass 2 prefers the lighter transient fault (deepseek) first and
+      recovers with 200.
   B1  non-streaming 5xx fast-fail → [plan/500, plan/500, api/200].
   B2  streaming 429 pre-commit → buffered, not written to the client →
       [plan/429, plan/429, api/200]; the attempt error keeps the HTTP-status
@@ -32,10 +35,9 @@ Anthropic-wire ones drive the Claude Code /v1/messages passthrough):
   C5  content streamed then a clean, terminal-less end (committed) → the
       client keeps the content plus an error frame; request_log/attempts
       record 502 and there is NO fallback (attempt_count=1).
-  C6  an immediate retry on a single-key route whose only key sits in the
-      30s provider-fault window after C5's truncation → clean 0-attempt 503
-      ("All upstream keys are temporarily unavailable"), never a hung
-      connection.
+  C6  an immediate retry on a single-key route whose only key took a 30s
+      provider-fault after C5's truncation still reaches upstream and succeeds
+      with 200 (never locally refused with 0-attempt 503).
   C7  a streaming request while the only slot is occupied → clean 0-attempt
       503 ("All upstream key concurrency slots are occupied"), never a hung
       connection.
@@ -220,7 +222,8 @@ def main() -> None:
         base_url = f"http://127.0.0.1:{upstream_port}"
         try:
             build_scenario(conn, "tb-a3", "a3-model", ["sk-a3-p1", "sk-a3-p2"])
-            build_scenario(conn, "tb-a4", "a4-model", ["sk-a4-p1", "sk-a4-p2"], "sk-a4-d")
+            _, _, a4_deepseek_keys = build_scenario(
+                conn, "tb-a4", "a4-model", ["sk-a4-p1", "sk-a4-p2"], "sk-a4-d")
             build_scenario(conn, "tb-b1", "b1-model", ["sk-b1-p1", "sk-b1-p2"], "sk-b1-d")
             build_scenario(conn, "tb-b2", "b2-model", ["sk-b2-p1", "sk-b2-p2"], "sk-b2-d")
             build_scenario(conn, "tb-b3", "b3-model", ["sk-b3-p1"], "sk-b3-d")
@@ -278,35 +281,53 @@ def main() -> None:
             wait_for_health(proxy_port)
             common = {"messages": [{"role": "user", "content": "hi"}]}
 
-            # ── A3: no fallback; both plan keys GoUsageLimit → fast 429 ──
+            # ── A3: no fallback; both plan keys GoUsageLimit → still reaches upstream ──
             send(proxy_port, "tb-a3", {**common, "model": "a3-model", "stream": False,
                 "mock_status_by_key": {"sk-a3-p1": 429, "sk-a3-p2": 429},
                 "mock_error_type_by_key": {"sk-a3-p1": "GoUsageLimitError",
                                            "sk-a3-p2": "GoUsageLimitError"}})
             rid, n, st = latest_attempts(db_path, "a3-model")
             assert st == [429, 429], f"A3 req1 chain {st}"
-            send(proxy_port, "tb-a3", {**common, "model": "a3-model", "stream": False})
-            _, n2, st2 = latest_attempts(db_path, "a3-model", rid)
-            assert n2 == 0 and st2 == [], f"A3 req2 must be 0-attempt fast 429: {st2}"
-            print(f"A3 OK: all plan cooled, no fallback -> 0-attempt 429 (chain1={st})")
+            # Upstream still 429 → proxy forwards and returns real 429 (not 0-attempt)
+            status = send(proxy_port, "tb-a3", {**common, "model": "a3-model",
+                "stream": False,
+                "mock_status_by_key": {"sk-a3-p1": 429, "sk-a3-p2": 429},
+                "mock_error_type_by_key": {"sk-a3-p1": "GoUsageLimitError",
+                                           "sk-a3-p2": "GoUsageLimitError"}})
+            rid2, n2, st2 = latest_attempts(db_path, "a3-model", rid)
+            assert status == 429 and st2 == [429, 429], \
+                f"A3 req2 must forward to upstream: {status=} {n2=} {st2}"
+            # Upstream recovers → fallback attempt succeeds with 200
+            status = send(proxy_port, "tb-a3", {**common, "model": "a3-model", "stream": False})
+            _, n3, st3 = latest_attempts(db_path, "a3-model", rid2)
+            assert status == 200 and n3 == 1 and st3 == [200], \
+                f"A3 req3 must recover immediately: {status=} {n3=} {st3}"
+            print(f"A3 OK: all plan cooled, no fallback -> forwards to upstream "
+                  f"(chain1={st}, chain2={st2}, recovery={st3})")
 
-            # ── A4: a fallback 502 faults that key for a short avoid ──
+            # ── A4: plan keys cooled + fallback 502 → fallback prefers lighter fault ──
+            # Pin the mock so the startup cooldown probe cannot clear the plan
+            # keys' 5h cooldown via GET /models before req2 runs.
+            ctrl(upstream_port, {"set": {"sk-a4-p1": 429, "sk-a4-p2": 429}})
             send(proxy_port, "tb-a4", {**common, "model": "a4-model", "stream": False,
                 "mock_status_by_key": {"sk-a4-p1": 429, "sk-a4-p2": 429, "sk-a4-d": 502},
                 "mock_error_type_by_key": {"sk-a4-p1": "GoUsageLimitError",
                                            "sk-a4-p2": "GoUsageLimitError"}})
             rid, _, st = latest_attempts(db_path, "a4-model")
             assert st == [429, 429, 502], f"A4 req1 chain {st}"
-            # req2 (immediate): both plan keys are in their retained quota
-            # cooldown and the fallback carries the provider-fault avoid the
-            # 502 created — nothing is tried, and the client gets the
-            # provider-cooldown 429 without touching the upstream.
+            # req2 (immediate): Pass 2 ranks transient provider fault (deepseek)
+            # ahead of 5h quota cooldown (plan keys), so deepseek is tried first
+            # and succeeds when its transient 502 clears.
             status = send(proxy_port, "tb-a4", {**common, "model": "a4-model", "stream": False})
-            _, n2, st2 = latest_attempts(db_path, "a4-model", rid)
-            assert n2 == 0 and st2 == [], f"A4 req2 must be a fast 429: {n2=} {st2}"
-            assert status == 429, f"A4 req2 status {status}"
-            print(f"A4 OK: fallback 502 -> short provider-fault avoid, "
-                  f"immediate retry is a fast 429 (chain1={st})")
+            ctrl(upstream_port, {"clear": ["sk-a4-p1", "sk-a4-p2"]})
+            rid2, n2, st2 = latest_attempts(db_path, "a4-model", rid)
+            rows2 = attempt_detail(db_path, rid2)
+            assert status == 200 and n2 == 1 and st2 == [200], \
+                f"A4 req2 must recover via fallback key: {status=} {n2=} {st2}"
+            assert rows2[0][1] == a4_deepseek_keys[0], \
+                f"A4 req2 must prefer provider-fault deepseek over cooled plan keys: {rows2} vs {a4_deepseek_keys}"
+            print(f"A4 OK: fallback 502 preferred over cooled plan keys on next "
+                  f"request and recovered (chain1={st}, chain2={st2})")
 
             # ── B1: non-streaming 5xx fast-fail → next candidates ──
             send(proxy_port, "tb-b1", {**common, "model": "b1-model", "stream": False,
@@ -418,9 +439,9 @@ def main() -> None:
             assert st == [502] and n == 1, f"C5 chain {st} attempts {n}"
             print("C5 OK: committed truncation -> error frame, recorded 502, no fallback")
 
-            # C6: the truncated key sits out its 30s provider-fault window; an
-            # immediate retry on a single-key route has no eligible candidate
-            # and must get a clean 0-attempt 503 (never a hung connection).
+            # C6: a single-key route whose only key took a 30s provider fault
+            # after truncation must STILL forward the immediate retry instead
+            # of returning a local 0-attempt 503.
             status, text = send_path(
                 proxy_port, "tb-c6", "/v1/messages",
                 anthropic_body("c6-model", {"mock_omit_stop_reason": True,
@@ -430,11 +451,12 @@ def main() -> None:
             assert st6 == [502] and n6 == 1, f"C6 truncation chain {st6}"
             status, text = send_path(
                 proxy_port, "tb-c6", "/v1/messages", anthropic_body("c6-model", {}))
-            assert status == 503, f"C6 retry status {status}"
-            assert "temporarily unavailable" in text, f"C6 retry body: {text[-300:]}"
+            assert status == 200, f"C6 retry status {status}: {text[-300:]}"
+            assert "event: message_stop" in text, f"C6 retry body: {text[-300:]}"
+            assert "event: error" not in text, f"C6 retry error: {text[-300:]}"
             _, n6b, st6b = latest_attempts(db_path, "c6-model", rid6)
-            assert n6b == 0 and st6b == [], f"C6 retry must be 0-attempt: {n6b} {st6b}"
-            print("C6 OK: retry inside the provider-fault window -> clean 0-attempt 503")
+            assert n6b == 1 and st6b == [200], f"C6 retry must reach upstream: {n6b} {st6b}"
+            print("C6 OK: single-key retry after truncation forwards immediately -> 200")
 
             # C7: while the only slot is occupied by an in-flight stream, a
             # second streaming request has no capacity and must get a clean

@@ -9,11 +9,11 @@ cooldown policy.  Two runtime readers are pinned here:
       day attributed to the ending contract (the SQLite `price_usage_event`
       trigger settles `billed_usage_cost` afterwards from the metered-contract
       window, so it stays 0 for a subscription either way);
-  B2  a GoUsageLimitError 429 on such a key still takes the subscription
-      cooldown branch.  That branch holds the slot in `cooldown_until`, not in
-      the short-lived rate-limit avoid, so the next all-candidates-cooled 429
-      carries no Retry-After; a key that degraded to an ordinary 429 reports
-      the upstream's Retry-After instead.
+  B2  a GoUsageLimitError 429 on such a key still takes the 5h subscription
+      cooldown branch rather than degrading to a short rate-limit avoid.  On a
+      two-key route, key1 hits GoUsageLimitError with Retry-After: 1 and falls
+      back to healthy key2; after waiting past 1s, key1 remains bypassed on
+      both the live control and the ending contract.
 
 Both scenarios set `ends_at` far in the future, exactly like a deferred
 deletion does.  B2 runs a live contract as the control, so the assertion says
@@ -94,7 +94,7 @@ def latest_log(db_path: Path, min_id: int) -> sqlite3.Row:
 
 
 def latest_attempts(db_path: Path, model: str, min_id: int = 0):
-    """(row_id, attempt_count, [status codes]) of the newest row for `model`."""
+    """(row_id, attempt_count, [status codes], [key ids]) of newest row."""
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
         with sqlite_connection(db_path) as conn:
@@ -103,10 +103,11 @@ def latest_attempts(db_path: Path, model: str, min_id: int = 0):
                 "ORDER BY id DESC LIMIT 1", (model, min_id)).fetchone()
             if row is not None:
                 attempts = conn.execute(
-                    "SELECT status_code FROM request_attempts "
+                    "SELECT status_code, upstream_key_id FROM request_attempts "
                     "WHERE request_log_id=? ORDER BY attempt_index", (row[0],)
                 ).fetchall()
-                return row[0], row[1], [item[0] for item in attempts]
+                return (row[0], row[1], [item[0] for item in attempts],
+                        [item[1] for item in attempts])
         time.sleep(0.03)
     raise AssertionError(f"no request_log row for {model}")
 
@@ -119,13 +120,13 @@ def seed_pricing(conn) -> None:
         "currency) VALUES(1,'*',0,2.0,1.0,8.0,'CNY')")
 
 
-def add_single_account_route(conn, name: str, base_url: str, local_key: str,
-                             model: str):
-    """One plan account behind its own aggregate route set; returns the ids."""
+def add_two_key_plan_route(conn, name: str, base_url: str, local_key: str,
+                           model: str):
+    """One two-key plan account behind its own route set; returns ids."""
     from v1_fixture import add_upstream
 
-    account_id, upstream_id, _ = add_upstream(
-        conn, name, base_url, [f"sk-{name}"], recurring=True)
+    account_id, upstream_id, key_ids = add_upstream(
+        conn, name, base_url, [f"sk-{name}-1", f"sk-{name}-2"], recurring=True)
     route_set_id = conn.execute(
         "SELECT COALESCE(MAX(id),0)+1 FROM route_sets").fetchone()[0]
     conn.execute(
@@ -138,38 +139,57 @@ def add_single_account_route(conn, name: str, base_url: str, local_key: str,
     conn.execute(
         "INSERT INTO client_keys(uuid,key_value,label,route_set_id) "
         "VALUES(?,?,?,?)", (f"{name}-key", local_key, local_key, route_set_id))
-    return account_id, route_set_id
+    return account_id, route_set_id, key_ids
 
 
-def observe_quota_cooldown(proxy_port: int, db_path: Path, local_key: str,
-                           upstream_key: str, model: str) -> tuple[int, object]:
-    """Drive one quota-429 key and report how the next request is refused.
+def ctrl(upstream_port: int, payload: dict) -> None:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{upstream_port}/__ctrl",
+        data=json.dumps(payload).encode(), method="POST",
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        r.read()
 
-    Returns `(attempts, retry_after)` of the follow-up request.  The attempt
-    count races the gate's mark latency and is informational; the Retry-After
-    is the discriminating value — a key held by the subscription cooldown
-    reports none, while a key that degraded to the ordinary rate-limit avoid
-    reports the upstream's value.
-    """
+
+def observe_quota_cooldown(proxy_port: int, upstream_port: int, db_path: Path,
+                           local_key: str, key1_secret: str, key2_secret: str,
+                           key1_id: int, key2_id: int, model: str) -> bool:
+    """Drive key1 into GoUsageLimitError (with Retry-After: 1), wait 1.2s,
+    and return True iff key1 remains bypassed on subsequent requests."""
+    # Keep background GET /models cooldown probes seeing 429 on key1 while
+    # this scenario asserts the 5h subscription cooldown stays in force.
+    ctrl(upstream_port, {"set": {key1_secret: 429}})
     quota_429 = {
-        "mock_status_by_key": {upstream_key: 429},
-        "mock_error_type_by_key": {upstream_key: "GoUsageLimitError"},
+        "mock_status_by_key": {key1_secret: 429, key2_secret: 200},
+        "mock_error_type_by_key": {key1_secret: "GoUsageLimitError"},
         "mock_retry_after": 1}
 
-    def body():
-        return {"model": model, "stream": False,
-                "messages": [{"role": "user", "content": "hi"}], **quota_429}
+    rid = 0
+    hit_key1 = False
+    for _ in range(2):
+        status, _ = send(proxy_port, local_key, {
+            "model": model, "stream": False,
+            "messages": [{"role": "user", "content": "hi"}], **quota_429})
+        assert status == 200, f"{local_key}: fallback must succeed ({status})"
+        rid, _, chain, keys = latest_attempts(db_path, model, rid)
+        if key1_id in keys:
+            assert chain == [429, 200], f"{local_key}: expected [429, 200], got {chain}"
+            hit_key1 = True
+            break
+    assert hit_key1, f"{local_key}: key1 was never exercised"
 
-    status, _ = send(proxy_port, local_key, body())
-    assert status == 429, f"{local_key}: first request must surface the 429 ({status})"
-    row_id, _, chain = latest_attempts(db_path, model)
-    assert chain == [429], f"{local_key}: first request chain {chain}"
-
-    time.sleep(0.25)
-    status, headers = send(proxy_port, local_key, body())
-    assert status == 429, f"{local_key}: second request status {status}"
-    _, attempts, _ = latest_attempts(db_path, model, row_id)
-    return attempts, headers.get("Retry-After")
+    # Past Retry-After=1: an ordinary rate-limit avoid would have expired,
+    # whereas the 5h subscription cooldown still keeps key1 bypassed.
+    time.sleep(1.2)
+    for _ in range(2):
+        status, _ = send(proxy_port, local_key, {
+            "model": model, "stream": False,
+            "messages": [{"role": "user", "content": "hi"}]})
+        assert status == 200, f"{local_key}: follow-up status {status}"
+        rid, attempts, _, keys = latest_attempts(db_path, model, rid)
+        if attempts != 1 or keys != [key2_id]:
+            return False
+    return True
 
 
 def main() -> None:
@@ -197,10 +217,10 @@ def main() -> None:
                     conn, "ending-b1", base_url, ["sk-ending-b1"], recurring=True)
                 add_plain_route(conn, "tb-b1", "ending-b1-route", b1_upstream,
                                 b1_account)
-                # B2: one ending contract and one live control, same shape.
-                ending_account, _ = add_single_account_route(
+                # B2: one ending contract and one live control, same two-key shape.
+                ending_account, _, ending_keys = add_two_key_plan_route(
                     conn, "ending", base_url, "tb-ending", "ending-model")
-                add_single_account_route(
+                _, _, live_keys = add_two_key_plan_route(
                     conn, "live", base_url, "tb-live", "live-model")
                 conn.execute(
                     "UPDATE billing_contracts SET ends_at=? WHERE account_id IN (?,?)",
@@ -239,20 +259,15 @@ def main() -> None:
                 print("B1 OK: an ending plan contract keeps its billing attribution")
 
                 # ── B2: the live control first, then the ending contract ──
-                # The gate applies a mark a moment after the attempt
-                # completes, so the observation is differential: an ending
-                # contract must refuse exactly like a live one, and a live one
-                # reports no rate-limit Retry-After.
                 live = observe_quota_cooldown(
-                    proxy_port, db_path, "tb-live", "sk-live", "live-model")
+                    proxy_port, upstream_port, db_path, "tb-live", "sk-live-1",
+                    "sk-live-2", live_keys[0], live_keys[1], "live-model")
                 ending = observe_quota_cooldown(
-                    proxy_port, db_path, "tb-ending", "sk-ending", "ending-model")
-                assert live[1] is None, (
-                    "the live control must take the subscription cooldown path "
-                    f"(attempts={live[0]}, Retry-After={live[1]!r})")
-                # Only the refusal shape is compared: the attempt count of the
-                # follow-up request races the gate's mark latency.
-                assert ending[1] == live[1], (
+                    proxy_port, upstream_port, db_path, "tb-ending",
+                    "sk-ending-1", "sk-ending-2", ending_keys[0],
+                    ending_keys[1], "ending-model")
+                assert live, "the live control must keep key1 in 5h cooldown past 1s"
+                assert ending == live, (
                     "an ending contract must cool its key exactly like a live "
                     f"one: ending={ending} live={live}")
                 print("B2 OK: an ending plan key keeps the subscription cooldown")

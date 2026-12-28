@@ -142,13 +142,10 @@ inline std::int64_t candidate_exhausted_reset(
 inline constexpr std::int64_t kLapseEvidenceSeconds = 48 * 3600;
 
 /// True while the usage poller's "no active subscription" verdict holds.
-/// Lapsed keys are excluded for the duration of the verdict: the upstream
-/// already refused the subscription, so spending an attempt on it (and then
-/// a 15-minute auth avoid) only delays the real fallback.  candidate_order()
-/// still sinks them behind every other candidate for callers that order
-/// without the executor; AttemptExecutor::acquire() is what refuses them.
-/// The poller keeps observing the key, so a later "active" verdict restores
-/// it on the next routing reload.
+/// Lapsed keys are demoted behind healthy candidates so sibling keys serve
+/// first; when no healthy candidate exists, Pass 2 still forwards to the
+/// upstream so the provider stays authoritative.  The poller keeps observing
+/// the key, so a later "active" verdict restores it on the next routing reload.
 inline bool candidate_subscription_lapsed(const UpstreamCandidate &candidate,
                                           std::int64_t now) {
     const auto *usage = candidate.usage();
@@ -416,8 +413,8 @@ inline std::vector<size_t> candidate_order(
     });
     // A lapsed subscription sinks behind even the exhausted: those recover
     // at their trusted reset, a lapsed key only by an external action.
-    // AttemptExecutor::acquire() refuses these candidates outright; the
-    // partition remains so ordering-only callers still see them last.
+    // Pass 1 defers these behind healthy candidates; Pass 2 still tries them
+    // when nothing healthier exists.
     std::stable_partition(order.begin(), order.end(), [&](size_t index) {
         return !candidate_subscription_lapsed(candidates[index], now);
     });

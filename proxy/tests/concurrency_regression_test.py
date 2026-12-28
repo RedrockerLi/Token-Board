@@ -4,13 +4,12 @@
 Each section pins one audit row through an externally observable fact:
 
   C-18  a 429 that names a *terminal* provider quota ("Your project has
-        exceeded its monthly spending cap") must be classified as a quota
-        cooldown, not as a 60s rate limit: no Retry-After, a five-hour hold
-        reported in the log, and no further upstream attempt while it lasts.
-  C-19  the same failure must stay diagnosable: the client-facing message
-        carries the upstream's own text, request_attempts.error keeps an
-        excerpt of it, and the two wording shapes (with / without a recorded
-        attempt) are distinguishable.
+        exceeded its monthly spending cap") must be classified as a five-hour
+        quota cooldown (logged with cooldown_s=18000) so multi-key routes steer
+        traffic around it onto healthy siblings, while a single-key route still
+        forwards to the upstream rather than locally refusing downstream.
+  C-19  the same failure must stay diagnosable: the client-facing message and
+        request_attempts.error keep the upstream's own text.
   C-07  a proxy that cannot listen must exit non-zero with a clear error
         instead of idling as if it were serving.
   C-16  a downstream socket closed with a clean FIN *after the response
@@ -136,13 +135,16 @@ def log_row(db: Path, model: str) -> dict:
     raise AssertionError(f"{model}: request_log row never appeared")
 
 
-def seed_route(conn, local_key: str, upstream_port: int) -> None:
+def seed_route(conn, local_key: str, upstream_port: int,
+               keys: list[str] | None = None) -> list[int]:
     from v1_fixture import add_plain_route, add_upstream
 
-    account, upstream_id, _ = add_upstream(
-        conn, local_key, f"http://127.0.0.1:{upstream_port}", [f"sk-{local_key}"],
+    key_list = keys if keys is not None else [f"sk-{local_key}"]
+    account, upstream_id, key_ids = add_upstream(
+        conn, local_key, f"http://127.0.0.1:{upstream_port}", key_list,
         max_concurrency=4)
     add_plain_route(conn, local_key, f"{local_key}-route", upstream_id, account)
+    return key_ids
 
 
 def start_proxy(binary: Path, db: Path, port: int, extra_env: dict | None = None):
@@ -171,6 +173,9 @@ def check_quota_cooldown(binary: Path, schema: Path,
             conn = sqlite3.connect(db)
             try:
                 seed_route(conn, "tb-quota", upstream_port)
+                multi_ids = seed_route(
+                    conn, "tb-quota-multi", upstream_port,
+                    ["sk-quota-m1", "sk-quota-m2"])
                 conn.commit()
             finally:
                 conn.close()
@@ -178,6 +183,9 @@ def check_quota_cooldown(binary: Path, schema: Path,
             port = free_port()
             proxy = start_proxy(binary, db, port)
             wait_for_health(port)
+
+            # Single-key route: terminal quota 429 logs the 5h cooldown, yet
+            # never locally refuses a single-key downstream request.
             body = {
                 "model": "quota-model", "stream": False,
                 "mock_status": 429,
@@ -191,32 +199,69 @@ def check_quota_cooldown(binary: Path, schema: Path,
             check("Retry-After" not in headers,
                   f"C-18: a terminal quota carries no Retry-After "
                   f"({headers.get('Retry-After')})")
+            check(MONTHLY_CAP_TEXT in message,
+                  f"C-19: response keeps the upstream text ({message[:160]!r})")
 
-            # C-18: no periodic re-attempt while the quota hold lasts.
             calls_before = len(log_path.read_text().splitlines()) \
                 if log_path.exists() else 0
-            status2, headers2, payload2 = post(port, "tb-quota", body)
+            status2, _, payload2 = post(port, "tb-quota", body)
             calls_after = len(log_path.read_text().splitlines()) \
                 if log_path.exists() else 0
-            check(status2 == 429, f"C-18: the held key answers 429 again ({status2})")
-            # C-18: a terminal quota is not a 60s rate limit, so the synthesized
-            # all-candidates-cooled answer must not advertise a retry window.
-            check("Retry-After" not in headers2,
-                  f"C-18: the cooled answer carries no Retry-After "
-                  f"({headers2.get('Retry-After')})")
-            # C-19: the all-candidates-cooled answer is synthesized by the
-            # proxy, so this is where the upstream's own words must survive.
-            message2 = message_of(payload2)
-            check(MONTHLY_CAP_TEXT in message2,
-                  f"C-19: the cooled message quotes the upstream body "
-                  f"({message2[:160]!r})")
-            check(calls_after == calls_before,
-                  f"C-18: no upstream attempt during the quota hold "
+            check(status2 == 429, f"C-18: single-key follow-up forwards 429 ({status2})")
+            check(MONTHLY_CAP_TEXT in message_of(payload2),
+                  f"C-19: follow-up still carries the upstream text")
+            check(calls_after == calls_before + 1,
+                  f"C-18: single-key route still contacts upstream "
                   f"({calls_before}->{calls_after})")
             held = log_row(db, "quota-model")
-            # The cooled answer admits no upstream attempt of its own.
-            check(held["status_code"] == 429 and held["attempt_count"] == 0,
-                  f"C-18: the cooled answer records no new attempt ({held})")
+            check(held["status_code"] == 429 and held["attempt_count"] == 1,
+                  f"C-18: single-key follow-up records 1 upstream attempt ({held})")
+            check(MONTHLY_CAP_TEXT in attempt_error(db, "quota-model"),
+                  "C-19: request_attempts.error keeps the upstream excerpt")
+
+            # Multi-key route: key1 hits terminal quota 429 with Retry-After=1,
+            # falls back to healthy key2, and remains skipped past 1.2s
+            # (proving 5h quota cooldown rather than 1s rate-limit avoid).
+            # Pin key1 on mock_upstream so the startup GET /models cooldown
+            # probe cannot clear it during the 1.2s wait.
+            ctrl_req = urllib.request.Request(
+                f"http://127.0.0.1:{upstream_port}/__ctrl",
+                data=json.dumps({"set": {"sk-quota-m1": 429}}).encode(),
+                method="POST", headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(ctrl_req, timeout=5) as r:
+                r.read()
+            multi_body = {
+                "model": "quota-multi-model", "stream": False,
+                "mock_status_by_key": {"sk-quota-m1": 429, "sk-quota-m2": 200},
+                "mock_retry_after": 1,
+                "mock_error_body": {"error": {"message": MONTHLY_CAP_TEXT,
+                                              "type": "billing_error"}},
+                "messages": [{"role": "user", "content": "hi"}],
+            }
+            for _ in range(2):
+                st_m, _, _ = post(port, "tb-quota-multi", multi_body)
+                check(st_m == 200, f"C-18 multi: fallback succeeds ({st_m})")
+            time.sleep(1.2)
+            # Both RR parities must skip m1 and serve via m2 with 1 attempt.
+            for _ in range(2):
+                st_m, _, _ = post(port, "tb-quota-multi", {
+                    "model": "quota-multi-model", "stream": False,
+                    "messages": [{"role": "user", "content": "hi"}],
+                })
+                check(st_m == 200, f"C-18 multi follow-up status ({st_m})")
+                row_m = log_row(db, "quota-multi-model")
+                conn = sqlite3.connect(db)
+                try:
+                    k_row = conn.execute(
+                        "SELECT a.upstream_key_id FROM request_attempts a "
+                        "JOIN request_log r ON r.id=a.request_log_id "
+                        "WHERE r.model='quota-multi-model' "
+                        "ORDER BY r.id DESC, a.attempt_index LIMIT 1"
+                    ).fetchone()
+                finally:
+                    conn.close()
+                check(row_m["attempt_count"] == 1 and k_row == (multi_ids[1],),
+                      f"C-18 multi: cooled m1 stays bypassed past 1s ({row_m}, {k_row})")
 
         stderr = stop_process(proxy)
         proxy = None
