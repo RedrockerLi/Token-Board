@@ -106,6 +106,7 @@ target_link_libraries(format_conv_test PRIVATE OpenSSL::Crypto Threads::Threads)
 add_executable(session_affinity_test session_affinity_test.cpp)
 target_include_directories(session_affinity_test PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_features(session_affinity_test PRIVATE cxx_std_17)
+target_link_libraries(session_affinity_test PRIVATE Threads::Threads)
 
 add_executable(responses_state_store_test responses_state_store_test.cpp
     ${CMAKE_SOURCE_DIR}/src/core/responses_state_store.cpp)

@@ -275,6 +275,38 @@ def main() -> None:
                                  streaming=False)
             models.append(("client-disconnect-embeddings", False))
 
+            # ── D5: pre-commit clean FIN on streaming + immediate next turn ──
+            # Reproduces httpx resp.close() during slow prefill on a
+            # max_concurrency=1 key immediately followed by Phase 2:
+            #   1) the clean FIN aborts Phase 1 promptly (well before the 5s
+            #      upstream delay) and records 499;
+            #   2) the immediate Phase 2 waits out the millisecond release
+            #      window and gets 200 on the first try (no spurious 503).
+            precommit_fin_body = json.dumps({
+                "model": "client-disconnect-precommit-fin",
+                "stream": True,
+                "mock_delay": 5.0,
+                "messages": [{"role": "user", "content": "hi"}],
+            }).encode()
+            client = open_request(proxy_port, "tb-disconnect",
+                                  "/v1/chat/completions", precommit_fin_body)
+            time.sleep(0.25)
+            t_close = time.monotonic()
+            client.close()  # clean TCP FIN (not RST) before first upstream byte
+            follow_status = send_complete_request(
+                proxy_port, "tb-disconnect", "/v1/chat/completions", {
+                    "model": "after-precommit-fin",
+                    "stream": False,
+                    "messages": [{"role": "user", "content": "phase 2"}],
+                })
+            elapsed = time.monotonic() - t_close
+            assert follow_status == 200, follow_status
+            assert elapsed < 1.5, (
+                f"pre-commit FIN must release slot promptly, took {elapsed:.2f}s")
+            assert_zero_cost_499(db, "client-disconnect-precommit-fin",
+                                 streaming=True)
+            models.append(("client-disconnect-precommit-fin", True))
+
             # Stop the proxy while the fixture database still exists: the log
             # lines and the final row count are only meaningful after its writer
             # flushed, and the temporary directory holding the database is

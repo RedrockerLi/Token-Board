@@ -304,22 +304,44 @@ def main() -> None:
             assert status == 200, f"post-timeout single-key request: {status} {body}"
             print("3b OK: post-timeout single-key request still reaches upstream -> 200")
 
-            # Local per-key capacity is a proxy resource condition, not an
-            # upstream rate limit: it returns 503 while the slot is occupied.
-            first_done = threading.Event()
-            def hold_capacity():
+            # Local per-key capacity is a hard limit with a short bounded
+            # grace wait: a brief overlap succeeds smoothly once the slot
+            # frees, while a slot held past the grace window returns 503 +
+            # Retry-After: 1.
+            short_done = threading.Event()
+            def hold_short():
                 try:
-                    # Within the 1s non-streaming timeout: the holder must
-                    # succeed (a timeout would fault the key and turn the
-                    # follow-up below into a fast 503 instead).
                     send(proxy_port, "POST", "/v1/chat/completions", "tb-chatcap",
-                         {**chat, "model": "chatcap-model", "mock_delay": 0.6},
+                         {**chat, "model": "chatcap-short", "mock_delay": 0.35},
                          timeout=10)
                 finally:
-                    first_done.set()
-            first = threading.Thread(target=hold_capacity)
+                    short_done.set()
+            short_t = threading.Thread(target=hold_short)
+            short_t.start()
+            time.sleep(0.1)
+            status, body, _ = send(
+                proxy_port, "POST", "/v1/chat/completions", "tb-chatcap",
+                {**chat, "model": "chatcap-short"})
+            assert status == 200, (status, body)
+            short_t.join(timeout=10)
+            assert short_done.is_set(), "short capacity holder did not finish"
+
+            long_done = threading.Event()
+            def hold_long():
+                try:
+                    # Streaming holder emits a semantic delta (stall_after=2)
+                    # within the 1s first-semantic timeout, then holds the slot
+                    # for 3.2s (> 2s concurrency grace wait).
+                    send_stream(
+                        proxy_port, "/v1/chat/completions", "tb-chatcap",
+                        {**chat, "model": "chatcap-model", "stream": True,
+                         "mock_stall_after": 2, "mock_stall_secs": 3.2},
+                        timeout=15)
+                finally:
+                    long_done.set()
+            first = threading.Thread(target=hold_long)
             first.start()
-            time.sleep(0.15)
+            time.sleep(0.2)
             status, body, headers = send(
                 proxy_port, "POST", "/v1/chat/completions", "tb-chatcap",
                 {**chat, "model": "chatcap-model"})
@@ -327,13 +349,13 @@ def main() -> None:
             assert headers.get("Retry-After") == "1", headers
             assert body["error"]["code"] == 503, body
             assert body["error"]["type"] == "service_unavailable", body
-            first.join(timeout=10)
-            assert first_done.is_set(), "capacity holder did not finish"
+            first.join(timeout=15)
+            assert long_done.is_set(), "capacity holder did not finish"
             status, body, _ = send(
                 proxy_port, "POST", "/v1/chat/completions", "tb-chatcap",
                 {**chat, "model": "chatcap-model"})
             assert status == 200, (status, body)
-            print("3c OK: local key capacity -> 503 + Retry-After, then releases")
+            print("3c OK: short capacity overlap waits -> 200; long overlap -> 503 + Retry-After")
 
             # ── 4. Streaming single-key after quota 429 still reaches upstream ──
             send_stream(

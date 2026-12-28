@@ -123,6 +123,7 @@ UpstreamClient::forward(const std::string &method,
     watch->semantic_seen = opts.semantic_seen;
     watch->semantic_progress = opts.semantic_progress;
     watch->downstream_socket = opts.downstream_socket;
+    watch->cancel_on_read_eof = streaming || opts.downstream_fin_is_disconnect;
 
     std::vector<std::string> dns_addresses;
     const auto dns_started = std::chrono::steady_clock::now();
@@ -672,6 +673,20 @@ UpstreamClient::forward(const std::string &method,
 
     watch->finish();
     ForwardWatchdog::instance().changed();
+
+    // Never return a cancelled, timed-out, truncated or transport-errored
+    // socket to the keep-alive pool: its stream framing or shutdown state may
+    // already be dirty, which would force the next request onto a dead socket.
+    if (result.client_disconnected || result.is_timeout ||
+        watch->expired.load(std::memory_order_acquire) ||
+        result.failure_kind == UpstreamFailureKind::Read ||
+        result.failure_kind == UpstreamFailureKind::Write ||
+        result.failure_kind == UpstreamFailureKind::Connect ||
+        result.failure_kind == UpstreamFailureKind::Tls ||
+        result.failure_kind == UpstreamFailureKind::StreamTruncated ||
+        result.failure_kind == UpstreamFailureKind::ResponseTooLarge) {
+        lease.discard();
+    }
 
     if (result.success && !numeric_host(origin_parts.hostname) && lease.valid())
         DnsResolver::instance().mark_success(origin_parts.hostname,

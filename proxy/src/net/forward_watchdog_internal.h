@@ -27,12 +27,16 @@ struct ForwardWatch {
     // 1 = first byte / total, 2 = first semantic event, 3 = stream idle.
     std::atomic<int> expired_reason{0};
     std::atomic<bool> client_disconnected{false};
+    // Streaming or HTTP/1.1 Keep-Alive: a clean TCP FIN before the first
+    // response byte is unambiguously a client close (e.g. httpx resp.close()
+    // during prefill), so cancel immediately instead of waiting for the first
+    // upstream chunk to fail downstream write.
+    bool cancel_on_read_eof = false;
     // Streaming only: set by the forwarding thread once at least one response
-    // byte reached the downstream sink, i.e. the response is committed.  The
-    // watchdog reads a clean FIN as "the client is gone" only from that point
-    // on: before commit a client may legitimately shutdown(SHUT_WR) and keep
-    // reading the response, so only hard socket errors count there, and the
-    // non-streaming path never sets this (04-C-16 scope ruling).
+    // byte reached the downstream sink, i.e. the response is committed.  On
+    // non-streaming Connection: close / HTTP/1.0 connections, clean FIN is
+    // only read as a disconnect after commit so half-closing scripts keep
+    // working.
     std::atomic<bool> downstream_started{false};
     // Latched once the downstream read half reported EOF (or a hard error).
     // A closed read half stays level-readable forever, so the watchdog must

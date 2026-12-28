@@ -73,6 +73,10 @@ struct ForwardOptions {
     // it together with all other active forwards and cancels the upstream when
     // the caller disconnects.  -1 disables downstream monitoring.
     int downstream_socket = -1;
+    // True when a clean TCP FIN (POLLRDHUP + EOF) from the downstream client
+    // before the first response byte should immediately abort the upstream
+    // request (all streaming requests and HTTP/1.1 Keep-Alive connections).
+    bool downstream_fin_is_disconnect = false;
 };
 
 enum class UpstreamFailureKind {

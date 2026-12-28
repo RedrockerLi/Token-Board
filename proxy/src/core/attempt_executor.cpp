@@ -7,13 +7,27 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <thread>
+#include <unordered_set>
 
 namespace {
 // Same-key retry for the opaque model-only 400.  One second is enough for the
 // gateway to route to a different replica, and short enough that the blocked
 // worker thread stays cheap.
 constexpr std::int64_t kOpaqueModel400BackoffMs = 1000;
+
+int resolve_concurrency_wait_ms(int requested) {
+    if (requested >= 0) return requested;
+    const char *env = std::getenv("TB_CONCURRENCY_WAIT_MS");
+    if (env != nullptr && env[0] != '\0') {
+        char *end = nullptr;
+        const long parsed = std::strtol(env, &end, 10);
+        if (end != env && parsed >= 0)
+            return static_cast<int>(std::clamp<long>(parsed, 0, 30000));
+    }
+    return AccountGate::DEFAULT_CONCURRENCY_WAIT_MS;
+}
 
 std::int64_t remaining_budget_ms(
     std::chrono::steady_clock::time_point deadline) {
@@ -173,7 +187,9 @@ AttemptOutcome AttemptExecutor::execute(const ExecutionRequest &request) const {
                                  request.deadline, request.budget_seconds,
                                  forward, request.disconnected,
                                  request.attempt_failed,
-                                 request.candidate_skipped);
+                                 request.candidate_skipped,
+                                 request.concurrency_wait_ms,
+                                 request.client_gone);
     if (inflight_id != 0 && request.inflight_end)
         request.inflight_end(inflight_id);
     return outcome;
@@ -185,12 +201,26 @@ AttemptOutcome AttemptExecutor::run(
     std::chrono::steady_clock::time_point deadline, int budget_seconds,
     const Forward &forward, const Disconnected &disconnected,
     const AttemptFailed &attempt_failed,
-    const CandidateSkipped &candidate_skipped) const {
+    const CandidateSkipped &candidate_skipped,
+    int concurrency_wait_ms,
+    const std::function<bool()> &client_gone) const {
     AttemptOutcome outcome;
     bool saw_concurrency_full = false;
     bool stop_loop = false;
     std::vector<DeferredCandidate> deferred;
     deferred.reserve(order.size());
+    std::vector<std::size_t> capacity_candidates;
+    capacity_candidates.reserve(order.size());
+    bool capacity_skips_reported = false;
+
+    auto flush_capacity_skips = [&]() {
+        if (capacity_skips_reported || !candidate_skipped) return;
+        capacity_skips_reported = true;
+        for (const std::size_t idx : capacity_candidates) {
+            candidate_skipped(candidates[idx],
+                              AccountGate::KeyAcquireResult::kConcurrencyFull);
+        }
+    };
 
     auto flush_deferred_skips = [&](bool skip_attempted) {
         if (!candidate_skipped) return;
@@ -296,7 +326,7 @@ AttemptOutcome AttemptExecutor::run(
         const auto acquire_result = acquire(candidate);
         if (acquire_result == AccountGate::KeyAcquireResult::kConcurrencyFull) {
             saw_concurrency_full = true;
-            if (candidate_skipped) candidate_skipped(candidate, acquire_result);
+            capacity_candidates.push_back(index);
             continue;
         }
         if (acquire_result != AccountGate::KeyAcquireResult::kAcquired) {
@@ -311,8 +341,9 @@ AttemptOutcome AttemptExecutor::run(
             deferred.push_back(DeferredCandidate{index, acquire_result, wait});
             continue;
         }
-        // A healthy candidate is taking precedence over earlier deferred keys:
-        // report those bypassed keys now so skip telemetry reflects it.
+        // A healthy candidate is taking precedence over earlier deferred or
+        // full keys: report those bypassed keys now.
+        flush_capacity_skips();
         flush_deferred_skips(/*skip_attempted=*/false);
         const bool has_next = (position + 1 < order.size()) || !deferred.empty();
         if (!run_acquired(candidate, index, has_next)) {
@@ -339,13 +370,16 @@ AttemptOutcome AttemptExecutor::run(
             const auto acquire_result = gate_.try_acquire_any(
                 candidate.key_slot_id, candidate.account().max_concurrency);
             if (acquire_result != AccountGate::KeyAcquireResult::kAcquired) {
-                saw_concurrency_full = saw_concurrency_full ||
-                    acquire_result ==
-                        AccountGate::KeyAcquireResult::kConcurrencyFull;
-                if (candidate_skipped)
+                if (acquire_result ==
+                    AccountGate::KeyAcquireResult::kConcurrencyFull) {
+                    saw_concurrency_full = true;
+                    capacity_candidates.push_back(entry.candidate_index);
+                } else if (candidate_skipped) {
                     candidate_skipped(candidate, acquire_result);
+                }
                 continue;
             }
+            flush_capacity_skips();
             entry.attempted = true;
             const bool has_next = pos + 1 < deferred.size();
             if (!run_acquired(candidate, entry.candidate_index, has_next)) {
@@ -355,9 +389,54 @@ AttemptOutcome AttemptExecutor::run(
         }
     }
 
+    // Pass 3 (short bounded FIFO grace wait): only reached when every candidate
+    // was blocked by local max_concurrency and zero attempts were made.
+    // Absorbs millisecond-level disconnect/release races (e.g. client closed a
+    // prior stream and immediately sent the next turn) without holding the
+    // request indefinitely.
+    const int wait_ms = resolve_concurrency_wait_ms(concurrency_wait_ms);
+    if (!stop_loop && outcome.attempts.empty() && !outcome.budget_exhausted &&
+        !capacity_candidates.empty() && wait_ms > 0) {
+        std::vector<std::pair<int, int>> targets;
+        targets.reserve(capacity_candidates.size());
+        std::unordered_set<int> seen_slots;
+        for (const std::size_t idx : capacity_candidates) {
+            const auto &c = candidates[idx];
+            if (seen_slots.insert(c.key_slot_id).second)
+                targets.emplace_back(c.key_slot_id,
+                                     c.account().max_concurrency);
+        }
+        const auto wait_started = std::chrono::steady_clock::now();
+        const int granted_slot = gate_.wait_and_acquire_any(
+            targets, std::chrono::milliseconds(wait_ms),
+            [&] { return client_gone && client_gone(); });
+        if (granted_slot >= 0) {
+            // Do not let the brief slot-grace wait eat into the upstream
+            // attempt's own first-byte/total timeout budget.
+            deadline += std::chrono::steady_clock::now() - wait_started;
+            for (const std::size_t idx : capacity_candidates) {
+                if (candidates[idx].key_slot_id == granted_slot) {
+                    for (auto &entry : deferred) {
+                        if (entry.candidate_index == idx) entry.attempted = true;
+                    }
+                    run_acquired(candidates[idx], idx, /*has_next=*/false);
+                    break;
+                }
+            }
+        } else if (client_gone && client_gone()) {
+            outcome.result.client_disconnected = true;
+            outcome.result.status_code = 499;
+            outcome.result.error = "Client disconnected";
+        }
+    }
+
+    if (outcome.attempts.empty() && !outcome.result.client_disconnected) {
+        flush_capacity_skips();
+    }
     flush_deferred_skips(/*skip_attempted=*/true);
 
-    if (outcome.attempts.empty() && !outcome.budget_exhausted) {
+    if (outcome.attempts.empty() && !outcome.budget_exhausted &&
+        !outcome.result.client_disconnected) {
         outcome.no_candidate_reason = saw_concurrency_full
             ? NoCandidateReason::kLocalCapacity
             : NoCandidateReason::kNone;

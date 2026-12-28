@@ -156,15 +156,19 @@ private:
              errno != EINTR);
         if (!eof) return DownstreamVerdict::kKeepPolling;
         watch->latch_downstream_read_closed();
-        if (watch->downstream_started.load(std::memory_order_acquire)) {
+        if (watch->cancel_on_read_eof ||
+            watch->downstream_started.load(std::memory_order_acquire)) {
             TB_LOG_DEBUG(
-                "[Watchdog] downstream close detected after commit "
-                "(socket=%d)\n", watch->downstream_socket);
+                "[Watchdog] downstream close detected "
+                "(socket=%d, committed=%d)\n",
+                watch->downstream_socket,
+                watch->downstream_started.load(std::memory_order_acquire)
+                    ? 1 : 0);
             return DownstreamVerdict::kDisconnect;
         }
-        // Not committed (or a non-streaming call): the client may have
-        // half-closed and still be reading.  Keep the forward; a downstream
-        // write failure remains the detector.
+        // Non-streaming Connection: close / HTTP/1.0 before commit: the client
+        // may have half-closed and still be reading.  Keep the forward; a
+        // downstream write failure remains the detector.
         return DownstreamVerdict::kStopPolling;
     }
 

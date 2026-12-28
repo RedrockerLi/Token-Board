@@ -134,7 +134,9 @@ void ProxyServer::handle_streaming(
                 last_attempt_passthrough = passthrough;
                 const bool filter_thinking = passthrough && upstream == ir::ApiFormat::OpenAI;
                 auto attempt_timeouts = base_timeouts;
-                if (!clamp_to_remaining_budget(attempt_timeouts, deadline, true)) {
+                const auto attempt_deadline = std::chrono::steady_clock::now() +
+                    std::chrono::milliseconds(attempt_request.remaining_budget_ms);
+                if (!clamp_to_remaining_budget(attempt_timeouts, attempt_deadline, true)) {
                     return proxy_stream_timeout_failure(budget_seconds, "stream retry budget exhausted");
                 }
                 ++attempts_made; const std::string *body = nullptr;
@@ -379,6 +381,7 @@ void ProxyServer::handle_streaming(
                         opts.streaming_body_buffer_limit = 256 * 1024;
                         if (upstream == ir::ApiFormat::Anthropic)
                             opts.anthropic_beta = anthropic_beta;
+                        opts.downstream_fin_is_disconnect = true;
                         configure_upstream_profile(opts, candidate,
                                                    upstream_session);
                         if (strict_terminal_enabled())
@@ -559,10 +562,12 @@ void ProxyServer::handle_streaming(
                 [&](const UpstreamClient::ForwardResult &result) {
                     return result.client_disconnected || client_write_failed ||
                            (committed && !result.success) ||
-                           client_socket_gone(client_sock);
+                           client_socket_gone(client_sock, true);
                 },
                 proxy_attempt_failure_logger(log_context),
-                proxy_candidate_skip_logger(log_context)});
+                proxy_candidate_skip_logger(log_context),
+                -1,
+                [client_sock] { return client_socket_gone(client_sock, true); }});
             used = outcome.used;
             final_result = std::move(outcome.result);
             attempts = std::move(outcome.attempts);

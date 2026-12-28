@@ -1,8 +1,11 @@
 #include "proxy_server.h"
 
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -717,6 +720,69 @@ int main() {
             if (bound && *bound == 0) ++resolved;
         }
         assert(resolved == 2000);
+    }
+
+    // Bounded FIFO concurrency grace wait: hands a freed slot atomically to
+    // the oldest waiter without exceeding max_per_key, honors cancellation,
+    // and sheds load immediately once the per-key waiter cap is reached.
+    {
+        AccountGate wait_gate;
+        assert(wait_gate.try_acquire_eligible(501, 1) ==
+               AccountGate::KeyAcquireResult::kAcquired);
+        assert(wait_gate.try_acquire_eligible(501, 1) ==
+               AccountGate::KeyAcquireResult::kConcurrencyFull);
+
+        // Timed out while slot stays held.
+        const int timed_out = wait_gate.wait_and_acquire_any(
+            {{501, 1}}, std::chrono::milliseconds(60), [] { return false; });
+        assert(timed_out == -1);
+        assert(wait_gate.in_flight(501) == 1);
+
+        // Cancelled while slot stays held.
+        std::atomic<bool> cancel_flag{false};
+        std::thread canceler([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            cancel_flag.store(true, std::memory_order_release);
+        });
+        const int cancelled = wait_gate.wait_and_acquire_any(
+            {{501, 1}}, std::chrono::milliseconds(1000),
+            [&] { return cancel_flag.load(std::memory_order_acquire); });
+        canceler.join();
+        assert(cancelled == -1);
+
+        // Atomic handoff on release(): in_flight stays strictly <= 1.
+        std::thread releaser([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            wait_gate.release(501);
+        });
+        const int handed = wait_gate.wait_and_acquire_any(
+            {{501, 1}}, std::chrono::milliseconds(1000), [] { return false; });
+        releaser.join();
+        assert(handed == 501);
+        assert(wait_gate.in_flight(501) == 1);
+
+        // Per-key queue cap (4 for max_concurrency=1): 5th waiter is rejected
+        // immediately instead of piling up worker threads.
+        std::vector<std::thread> queued;
+        for (int i = 0; i < 4; ++i) {
+            queued.emplace_back([&] {
+                const int got = wait_gate.wait_and_acquire_any(
+                    {{501, 1}}, std::chrono::milliseconds(400),
+                    [] { return false; });
+                assert(got == -1);
+            });
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        const auto t_shed = std::chrono::steady_clock::now();
+        const int shed = wait_gate.wait_and_acquire_any(
+            {{501, 1}}, std::chrono::milliseconds(400), [] { return false; });
+        const auto shed_ms = std::chrono::duration_cast<
+            std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t_shed).count();
+        assert(shed == -1 && shed_ms < 100);
+        for (auto &t : queued) t.join();
+        wait_gate.release(501);
+        assert(wait_gate.in_flight(501) == 0);
     }
 
     std::cout << "session affinity tests passed\n";

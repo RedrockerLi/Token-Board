@@ -194,20 +194,26 @@ std::string model_from_stream_event(const ir::StreamEvent &event) {
     return event.extra["model"].get<std::string>();
 }
 
+/// True when a clean TCP FIN before the first response byte unambiguously
+/// means the client closed the connection (every streaming request and every
+/// HTTP/1.1 Keep-Alive request).
+bool downstream_fin_is_disconnect(const httplib::Request &req, bool streaming) {
+    if (streaming) return true;
+    if (req.version != "HTTP/1.1") return false;
+    std::string conn = req.get_header_value("Connection");
+    std::transform(conn.begin(), conn.end(), conn.begin(),
+                   [](unsigned char c) {
+                       return static_cast<char>(std::tolower(c));
+                   });
+    return conn.find("close") == std::string::npos;
+}
+
 /// Check whether the client disconnected while we waited for upstream.
 bool client_disconnected(const httplib::Request &req,
                                 std::uint64_t inflight_id,
                                 const std::string &model) {
-    if (req.client_socket == INVALID_SOCKET) return false;
-    struct pollfd pfd;
-    pfd.fd = req.client_socket;
-    // POLLRDHUP only means that the peer closed its write half. A client may
-    // legitimately send one complete request, shutdown(SHUT_WR), and keep
-    // reading the response, so only hard socket errors count as disconnects.
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    if (poll(&pfd, 1, 0) > 0 &&
-        (pfd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
+    if (client_socket_gone(req.client_socket,
+                           downstream_fin_is_disconnect(req, false))) {
         TB_LOG_DEBUG("[Proxy] Client gone, drop response "
                         "(inflight=%llu, model=%s)\n",
                 static_cast<unsigned long long>(inflight_id), model.c_str());
@@ -217,15 +223,30 @@ bool client_disconnected(const httplib::Request &req,
 }
 
 /// True if the client socket is already closed.  Used as a final race-safe
-/// check after the process-wide watchdog has cancelled an upstream request.
-bool client_socket_gone(int sock) {
+/// check after the process-wide watchdog has cancelled an upstream request,
+/// and during bounded concurrency grace waits.
+bool client_socket_gone(int sock, bool fin_is_disconnect) {
     if (sock == INVALID_SOCKET) return false;
     struct pollfd pfd;
     pfd.fd = sock;
+#ifdef POLLRDHUP
+    pfd.events = fin_is_disconnect ? (POLLIN | POLLRDHUP) : POLLIN;
+#else
     pfd.events = POLLIN;
+#endif
     pfd.revents = 0;
-    return poll(&pfd, 1, 0) > 0 &&
-           (pfd.revents & (POLLHUP | POLLERR | POLLNVAL));
+    if (poll(&pfd, 1, 0) <= 0) return false;
+    if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) return true;
+#ifdef POLLRDHUP
+    if (fin_is_disconnect && (pfd.revents & POLLRDHUP)) {
+        char probe = 0;
+        const ssize_t got = ::recv(sock, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+        return got == 0 ||
+               (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                errno != EINTR);
+    }
+#endif
+    return false;
 }
 
 UpstreamClient::ForwardResult forward_endpoint_attempt(

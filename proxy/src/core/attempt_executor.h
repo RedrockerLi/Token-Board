@@ -64,6 +64,13 @@ public:
         Disconnected disconnected;
         AttemptFailed attempt_failed;
         CandidateSkipped candidate_skipped;
+        // Short bounded FIFO wait (ms) when every candidate is at
+        // max_concurrency; -1 resolves TB_CONCURRENCY_WAIT_MS / default (2000ms),
+        // 0 disables waiting.
+        int concurrency_wait_ms = -1;
+        // Polled during the concurrency grace wait so a disconnected client
+        // leaves the queue promptly.
+        std::function<bool()> client_gone;
     };
 
     explicit AttemptExecutor(AccountGate &gate) : gate_(gate) {}
@@ -86,6 +93,8 @@ private:
         std::chrono::steady_clock::time_point deadline,
         int budget_seconds, const Forward &forward,
         const Disconnected &disconnected, const AttemptFailed &attempt_failed,
-        const CandidateSkipped &candidate_skipped) const;
+        const CandidateSkipped &candidate_skipped,
+        int concurrency_wait_ms,
+        const std::function<bool()> &client_gone) const;
     AccountGate &gate_;
 };

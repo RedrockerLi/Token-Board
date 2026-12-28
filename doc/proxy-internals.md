@@ -152,7 +152,7 @@ bash start.sh --debug
   - **凭证失效**(401/403):15 分钟避让。
   - **上游故障**(5xx/超时;本地转换失败不归咎密钥):30 秒避让。
   任意一次真实 2xx 成功都会通过 `note_success` 立即清除该槽位的全部避让与配额冷却状态;多候选场景下冷却中的槽位在第一阶段被跳过,仍由后台探测/用量观察按恢复证据提前解除。
-- 仅当所有候选都因本地 `max_concurrency` 占满而无法获取槽位时,请求以 0 次尝试返回 503(`Retry-After: 1`)。
+- 仅当所有候选都因本地 `max_concurrency` 占满而无法获取槽位时,请求先进入一个**短时有界 FIFO 槽位宽限等待**(默认 2 秒,`TB_CONCURRENCY_WAIT_MS` 可调,单密钥排队上限 `max(4, 2 × max_concurrency)`,等待期间检测下游断连并保留后续上游超时预算);槽位释放时原子移交给队首请求,超期或队满仍无空槽时以 0 次尝试返回 503(`Retry-After: 1`)。
 - **DNS 解析与地址退避**:同一域名存在多个 IP 时,连接失败的 IP 进入 15 秒软退避并排在健康 IP 之后;单 IP 或全部 IP 均处于退避态时按最早到期顺序照常返回并发起连接,同时按最小间隔触发刷新以发现 IP 轮换。已有有效 IP 的域名遇到瞬态 DNS 查询失败时保留历史 IP 兜底并定时重试刷新;无历史 IP 的冷查询失败不做负缓存锁定。
 
 实时并发不写库:请求热路径只更新进程内计数器,`GET /health` 的 `concurrency` 字段暴露它;`in_flight_requests` 表是旧版本的遗留,当前代理不再写入(启动与周期清理仍会清它的残留)。
@@ -184,7 +184,7 @@ plan 密钥进入配额冷却后,后台线程按两条通道观察恢复,任一�
 
 流式请求另有**单消息周期守卫**:部分网关(实测 opencode.ai Zen/Go 的 Anthropic 端点)会在同一个 HTTP 响应里拼接两条完整消息——第一个终止帧之后又出现一个 `message_start`(或 OpenAI 的新 completion id / Responses 的新 `response.created`)。passthrough 转发按帧切分:`fmt::SseCycleGuard`([proxy/src/format/sse_cycle_guard.h](proxy/src/format/sse_cycle_guard.h))只缓冲当前未完成的那一帧,放行首个终止帧(Anthropic `message_stop`、OpenAI `data: [DONE]`、Responses `response.completed|incomplete|failed`)及其之前的全部字节,之后的字节丢弃并计数;上游省略终止帧时,第二个周期起点即切点。被丢弃的字节不再喂给 metrics 解析器,记账与请求日志保留第一段的 usage。守卫真正放行终止帧后,剩余读取即使被看门狗判成超时也按成功收尾(客户端写失败仍走 499);切点落在"第二个周期起点"时第一段本身没有终止,仍按截断失败处理,客户端会收到已提交内容加一个错误帧。转换路径不建守卫,由四个 stream parser 的周期抑制处理。`PROXY_STREAM_CYCLE_GUARD=0` 关闭 passthrough 守卫。
 
-客户端断连的检测用 `spawn_client_monitor`:一个线程每 250ms poll 客户端 socket,发现 `POLLHUP / POLLERR / POLLRDHUP` 就 `shutdown()` 上游 socket,把阻塞中的上游读立刻打断,释放线程池线程,而不是干等满超时。注意 TCP 对端 FIN 只表现为 `POLLIN + POLLRDHUP`,所以 poll 必须显式请求 `POLLRDHUP`。非流式路径也有等价的 `client_disconnected` 检查,确认客户端已走就把这次请求记为 499(零 token)结束。
+客户端断连的检测由进程级事件驱动看门狗 `ForwardWatchdog` 统一 `poll()` 所有在途下游 socket,发现硬错误(`POLLHUP / POLLERR / POLLNVAL`)或干净 TCP FIN(`POLLIN | POLLRDHUP` + `MSG_PEEK` EOF)时立即 `shutdown()` 上游 socket 并丢弃该连接租约,打断阻塞中的上游读与 prefill,快速释放线程池线程与并发槽位。对所有流式请求及 HTTP/1.1 Keep-Alive 请求,首字节前后的干净 TCP FIN 均立即触发取消;仅非流式且显式 `Connection: close` 或 HTTP/1.0 请求保留首字节前半关闭宽容。非流式与并发宽限等待路径同样检查 `client_socket_gone`,确认客户端已走即记为 499(零 token)结束。
 
 ## 请求记账与性能事件
 

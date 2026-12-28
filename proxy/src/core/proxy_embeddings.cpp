@@ -82,6 +82,7 @@ void ProxyServer::handle_embeddings(const httplib::Request &req,
     const auto order = candidate_order(
         cands, std::nullopt, routing_rr_.fetch_add(1, std::memory_order_relaxed),
         now, &cost_ledger_, &gate_);
+    const bool fin_is_disconnect = downstream_fin_is_disconnect(req, false);
     AttemptExecutor executor(gate_);
     auto outcome = executor.execute(
         {&cands, order, embedding_deadline, embedding_budget_seconds,
@@ -106,19 +107,39 @@ void ProxyServer::handle_embeddings(const httplib::Request &req,
             // Like the model catalog, an embedding request carries no
             // conversation of its own.
             [&](ForwardOptions &opts) {
+                opts.downstream_fin_is_disconnect = fin_is_disconnect;
                 configure_upstream_profile(opts, c, std::string());
             });
         },
         [&](const UpstreamClient::ForwardResult &result) {
             return result.client_disconnected ||
-                   client_socket_gone(req.client_socket);
+                   client_socket_gone(req.client_socket, fin_is_disconnect);
         },
         proxy_attempt_failure_logger(log_context),
-        proxy_candidate_skip_logger(log_context)});
+        proxy_candidate_skip_logger(log_context),
+        -1,
+        [client_sock = req.client_socket, fin_is_disconnect] {
+            return client_socket_gone(client_sock, fin_is_disconnect);
+        }});
     auto &fwd = outcome.result;
     const auto *used = outcome.used;
     const auto *last_attempted = outcome.last_attempted;
     const auto &attempts = outcome.attempts;
+
+    if (fwd.client_disconnected ||
+        (!used && client_socket_gone(req.client_socket, fin_is_disconnect))) {
+        const UpstreamCandidate *disconnect_cand = used ? used : last_attempted;
+        const std::string event_id =
+            enqueue_zero_usage(disconnect_cand ? disconnect_cand->account().id
+                                               : ar.route.account_id,
+                               ar.route.local_key_id, req_model, false, 499,
+                               fwd.duration_ms,
+                               disconnect_cand ? disconnect_cand->key_slot_id : 0,
+                               static_cast<int>(attempts.size()), attempts);
+        log_proxy_client_disconnect(log_context, fwd.duration_ms,
+                                    attempts.size(), disconnect_cand, event_id);
+        return;
+    }
 
     if (!used) {
         const int final_status = no_upstream_status(

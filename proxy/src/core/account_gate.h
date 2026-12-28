@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <list>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 /// Per-key-slot concurrency gate + per-key-slot failure states.
@@ -78,6 +82,7 @@ public:
     static constexpr auto RATE_LIMIT_AVOID = std::chrono::seconds(60);
     static constexpr auto AUTH_ERROR_AVOID = std::chrono::minutes(15);
     static constexpr auto PROVIDER_FAULT_AVOID = std::chrono::seconds(30);
+    static constexpr int DEFAULT_CONCURRENCY_WAIT_MS = 2000;
 
     /// Evidence recorded when a quota cooldown is marked: which window's reset
     /// drove the deadline and that stamp at marking time.  The usage watch
@@ -136,14 +141,114 @@ public:
     }
 
     /// Free one concurrency slot (must be balanced with a successful
-    /// acquire). Safe to call for untracked keys.
+    /// acquire). Safe to call for untracked keys.  When no request is waiting
+    /// on a full slot, takes only the shard lock with zero extra contention;
+    /// otherwise hands the freed slot directly to the oldest FIFO waiter.
     void release(int key_slot_id) {
-        auto &state = shard(key_slot_id);
-        std::lock_guard<std::mutex> lock(state.mutex);
-        auto it = state.count.find(key_slot_id);
-        if (it != state.count.end() && it->second > 0) {
-            if (--it->second == 0) state.count.erase(it);
+        if (active_waiters_.load(std::memory_order_seq_cst) == 0) {
+            {
+                auto &state = shard(key_slot_id);
+                std::lock_guard<std::mutex> lock(state.mutex);
+                auto it = state.count.find(key_slot_id);
+                if (it != state.count.end() && it->second > 0) {
+                    if (--it->second == 0) state.count.erase(it);
+                }
+            }
+            if (active_waiters_.load(std::memory_order_seq_cst) == 0) return;
+            try_grant_waiter_for_slot(key_slot_id);
+            return;
         }
+        std::lock_guard<std::mutex> wlock(wait_mutex_);
+        auto &state = shard(key_slot_id);
+        std::lock_guard<std::mutex> slock(state.mutex);
+        auto it = state.count.find(key_slot_id);
+        if (it == state.count.end() || it->second <= 0) return;
+        const int after_release = it->second - 1;
+        for (auto wit = waiters_.begin(); wit != waiters_.end(); ++wit) {
+            SlotWaiter *waiter = *wit;
+            if (!waiter_wants_slot(*waiter, key_slot_id, after_release))
+                continue;
+            // Atomic handoff: keep `it->second` unchanged so in_flight never
+            // exceeds max_per_key and no newcomer can steal the freed slot.
+            erase_waiter_locked(wit);
+            waiter->granted_slot = key_slot_id;
+            waiter->granted = true;
+            waiter->cv.notify_one();
+            return;
+        }
+        if (--it->second == 0) state.count.erase(it);
+    }
+
+    /// Bounded FIFO grace wait when every candidate key is at max_concurrency.
+    /// Absorbs millisecond-level disconnect/release races without holding
+    /// requests indefinitely: enforces a per-key queue cap and polls `canceled`
+    /// so disconnected clients leave immediately.  Returns the acquired
+    /// key_slot_id (ownership transferred to caller) or -1 on timeout/cap/cancel.
+    template <typename Canceled>
+    int wait_and_acquire_any(const std::vector<std::pair<int, int>> &targets,
+                             std::chrono::milliseconds max_wait,
+                             Canceled &&canceled) {
+        if (targets.empty() || max_wait.count() <= 0) return -1;
+        const auto deadline = std::chrono::steady_clock::now() + max_wait;
+        std::unique_lock<std::mutex> wlock(wait_mutex_);
+        if (canceled()) return -1;
+
+        active_waiters_.fetch_add(1, std::memory_order_seq_cst);
+        struct ActiveGuard {
+            std::atomic<std::size_t> *counter;
+            ~ActiveGuard() {
+                counter->fetch_sub(1, std::memory_order_seq_cst);
+            }
+        } active_guard{&active_waiters_};
+
+        // Re-check every target after publishing active_waiters_: a concurrent
+        // release() either happened before this lock (we claim the slot now)
+        // or will observe active_waiters_ > 0 and grant it to us below.
+        std::vector<std::pair<int, int>> admitted;
+        admitted.reserve(targets.size());
+        for (const auto &[slot, limit] : targets) {
+            auto &state = shard(slot);
+            std::lock_guard<std::mutex> slock(state.mutex);
+            auto it = state.count.find(slot);
+            const int current = it == state.count.end() ? 0 : it->second;
+            if (limit <= 0 || current < limit) {
+                if (it == state.count.end())
+                    state.count.emplace(slot, 1);
+                else
+                    ++it->second;
+                return slot;
+            }
+            const auto qit = queued_per_slot_.find(slot);
+            const std::size_t queued =
+                qit == queued_per_slot_.end() ? 0 : qit->second;
+            if (queued < max_waiters_for_limit(limit))
+                admitted.emplace_back(slot, limit);
+        }
+        if (admitted.empty()) return -1;
+
+        SlotWaiter waiter;
+        waiter.targets = std::move(admitted);
+        waiters_.push_back(&waiter);
+        auto it = std::prev(waiters_.end());
+        for (const auto &[slot, _] : waiter.targets) ++queued_per_slot_[slot];
+
+        struct QueueGuard {
+            AccountGate *gate;
+            std::list<SlotWaiter *>::iterator entry;
+            SlotWaiter *waiter;
+            ~QueueGuard() {
+                if (!waiter->granted) gate->erase_waiter_locked(entry);
+            }
+        } queue_guard{this, it, &waiter};
+
+        constexpr auto kCancelSlice = std::chrono::milliseconds(50);
+        while (!waiter.granted) {
+            if (canceled()) return -1;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) return -1;
+            waiter.cv.wait_until(wlock, std::min(deadline, now + kCancelSlice));
+        }
+        return waiter.granted_slot;
     }
 
     /// Outstanding allocations for one slot — the "already assigned but not
@@ -286,7 +391,65 @@ private:
         std::unordered_map<int, Avoid> avoid;
     };
 
+    struct SlotWaiter {
+        std::condition_variable cv;
+        std::vector<std::pair<int, int>> targets;
+        int granted_slot = -1;
+        bool granted = false;
+    };
+
+    static std::size_t max_waiters_for_limit(int max_per_key) noexcept {
+        return std::max<std::size_t>(
+            4, static_cast<std::size_t>(std::max(1, max_per_key)) * 2);
+    }
+
+    static bool waiter_wants_slot(const SlotWaiter &waiter, int key_slot_id,
+                                  int current_count) noexcept {
+        for (const auto &[slot, limit] : waiter.targets) {
+            if (slot == key_slot_id && (limit <= 0 || current_count < limit))
+                return true;
+        }
+        return false;
+    }
+
+    void erase_waiter_locked(std::list<SlotWaiter *>::iterator it) {
+        SlotWaiter *waiter = *it;
+        for (const auto &[slot, _] : waiter->targets) {
+            auto qit = queued_per_slot_.find(slot);
+            if (qit != queued_per_slot_.end() && qit->second > 0) {
+                if (--qit->second == 0) queued_per_slot_.erase(qit);
+            }
+        }
+        waiters_.erase(it);
+    }
+
+    void try_grant_waiter_for_slot(int key_slot_id) {
+        std::lock_guard<std::mutex> wlock(wait_mutex_);
+        auto &state = shard(key_slot_id);
+        std::lock_guard<std::mutex> slock(state.mutex);
+        auto it = state.count.find(key_slot_id);
+        const int current = it == state.count.end() ? 0 : it->second;
+        for (auto wit = waiters_.begin(); wit != waiters_.end(); ++wit) {
+            SlotWaiter *waiter = *wit;
+            if (!waiter_wants_slot(*waiter, key_slot_id, current)) continue;
+            if (it == state.count.end())
+                state.count.emplace(key_slot_id, 1);
+            else
+                ++it->second;
+            erase_waiter_locked(wit);
+            waiter->granted_slot = key_slot_id;
+            waiter->granted = true;
+            waiter->cv.notify_one();
+            return;
+        }
+    }
+
     static constexpr std::size_t kShardCount = 32;
+
+    std::mutex wait_mutex_;
+    std::list<SlotWaiter *> waiters_;
+    std::unordered_map<int, std::size_t> queued_per_slot_;
+    std::atomic<std::size_t> active_waiters_{0};
 
     Shard &shard(int key_slot_id) const noexcept {
         const auto value = static_cast<std::uint32_t>(key_slot_id);

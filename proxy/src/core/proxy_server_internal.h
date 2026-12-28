@@ -172,7 +172,9 @@ std::string model_for_success_log(
     const std::string &response_model,
     const UpstreamCandidate &candidate);
 std::string model_from_stream_event(const ir::StreamEvent &event);
+bool downstream_fin_is_disconnect(const httplib::Request &request,
+                                    bool streaming);
 bool client_disconnected(const httplib::Request &request,
                          std::uint64_t inflight_id,
                          const std::string &model);
-bool client_socket_gone(int socket);
+bool client_socket_gone(int socket, bool fin_is_disconnect = false);

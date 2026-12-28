@@ -311,6 +311,7 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
         ? base_timeouts.non_streaming_timeout : 600;
     const auto deadline = t0 + std::chrono::seconds(budget_seconds);
 
+    const bool fin_is_disconnect = downstream_fin_is_disconnect(req, false);
     AttemptExecutor executor(gate_);
     auto outcome = executor.execute(
         {&cands, order, deadline, budget_seconds,
@@ -348,6 +349,7 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
 
         UpstreamClient::ForwardResult result;
         const auto configure_forward = [&](ForwardOptions &opts) {
+            opts.downstream_fin_is_disconnect = fin_is_disconnect;
             if (upstream == ir::ApiFormat::Anthropic)
                 opts.anthropic_beta = anthropic_beta;
             configure_upstream_profile(opts, c, upstream_session);
@@ -456,10 +458,14 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
         },
          [&](const UpstreamClient::ForwardResult &result) {
             return result.client_disconnected ||
-                   client_socket_gone(req.client_socket);
+                   client_socket_gone(req.client_socket, fin_is_disconnect);
         },
         proxy_attempt_failure_logger(log_context),
-        proxy_candidate_skip_logger(log_context)});
+        proxy_candidate_skip_logger(log_context),
+        -1,
+        [client_sock = req.client_socket, fin_is_disconnect] {
+            return client_socket_gone(client_sock, fin_is_disconnect);
+        }});
     auto &fwd = outcome.result;
     const auto *used = outcome.used;
     const auto *last_attempted = outcome.last_attempted;
@@ -468,6 +474,23 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
 
     // Bind only on a successful response below. Failed keys must never become
     // the session's next preferred route.
+
+    if (fwd.client_disconnected ||
+        (!used && client_disconnected(req, 0, model))) {
+        int dur = static_cast<int>(std::chrono::duration_cast<
+            std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                .count());
+        const UpstreamCandidate *disconnect_cand = used ? used : last_attempted;
+        const std::string event_id =
+            enqueue_zero_usage(disconnect_cand ? disconnect_cand->account().id
+                                               : ar.route.account_id,
+                               ar.route.local_key_id, model, false, 499, dur,
+                               disconnect_cand ? disconnect_cand->key_slot_id : 0,
+                               static_cast<int>(attempts.size()), attempts);
+        log_proxy_client_disconnect(log_context, fwd.duration_ms,
+                                    attempts.size(), disconnect_cand, event_id);
+        return;
+    }
 
     if (!used) {
         const int final_status = no_upstream_status(
