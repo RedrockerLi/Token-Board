@@ -15,6 +15,9 @@ def request_logs():
         _proxy_db().get_request_logs(
             page=request.args.get("page", 1, type=int),
             per_page=request.args.get("per_page", 50, type=int),
+            account=(request.args.get("account") or "").strip() or None,
+            model=(request.args.get("model") or "").strip() or None,
+            status=(request.args.get("status") or "").strip() or None,
         )
     )
 

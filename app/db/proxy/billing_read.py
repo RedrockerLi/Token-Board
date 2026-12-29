@@ -113,14 +113,52 @@ class ProxyBillingReadMixin:
         self,
         page: int = 1,
         per_page: int = 50,
+        account: str | None = None,
+        model: str | None = None,
+        status: str | None = None,
     ) -> dict:
-        """Simple paginated request log without filter/query state."""
+        """Paginated request log with optional account, model, and status filters."""
         page = max(1, int(page))
         per_page = max(1, min(int(per_page), 200))
+        where_clauses: list[str] = []
+        params: list[object] = []
+
+        account_text = str(account).strip() if account is not None else ""
+        if account_text:
+            where_clauses.append(
+                "LOWER(COALESCE(ai.name, a.name, 'unknown')) LIKE ?"
+            )
+            params.append(f"%{account_text.lower()}%")
+
+        model_text = str(model).strip() if model is not None else ""
+        if model_text:
+            where_clauses.append("LOWER(COALESCE(r.model, '')) LIKE ?")
+            params.append(f"%{model_text.lower()}%")
+
+        status_text = str(status).strip().lower() if status is not None else ""
+        if status_text == "ok":
+            where_clauses.append("r.status_code >= 200 AND r.status_code < 300")
+        elif status_text == "error":
+            where_clauses.append("(r.status_code < 200 OR r.status_code >= 300)")
+        elif status_text.isdigit():
+            where_clauses.append("r.status_code = ?")
+            params.append(int(status_text))
+
+        where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        joins_sql = (
+            " FROM request_log r"
+            " LEFT JOIN accounts a ON a.id = r.account_id"
+            " LEFT JOIN account_identities ai"
+            "   ON ai.id=COALESCE(r.account_identity_id,r.account_id)"
+        )
+
         conn = self._connect()
         try:
             conn.execute("BEGIN")
-            total = conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0]
+            total = conn.execute(
+                f"SELECT COUNT(*){joins_sql}{where_sql}",
+                params,
+            ).fetchone()[0]
             offset = (page - 1) * per_page
             rows = conn.execute(
                 """SELECT
@@ -137,14 +175,11 @@ class ProxyBillingReadMixin:
                     r.status_code, r.ttft_ms, r.generation_ms, r.output_tps,
                     r.upstream_ttft_ms, r.upstream_duration_ms,
                     r.attempt_count, r.fallback_count,
-                    r.requested_at
-                FROM request_log r
-                LEFT JOIN accounts a ON a.id = r.account_id
-                LEFT JOIN account_identities ai
-                  ON ai.id=COALESCE(r.account_identity_id,r.account_id)
-                ORDER BY r.requested_at DESC, r.id DESC
-                LIMIT ? OFFSET ?""",
-                (per_page, offset),
+                    r.requested_at"""
+                + joins_sql
+                + where_sql
+                + " ORDER BY r.requested_at DESC, r.id DESC LIMIT ? OFFSET ?",
+                [*params, per_page, offset],
             ).fetchall()
 
             items = [dict(r) for r in rows]

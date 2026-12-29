@@ -100,11 +100,47 @@ const Sidebar = {
             }
         });
 
-        // Nav section collapse (click on section title toggles children)
+        // Nav section collapse with localStorage persistence + keyboard support
+        const SECTION_STORAGE_KEY = 'tokenBoard.collapsedSections';
+        let collapsedSections = new Set();
+        try {
+            const raw = localStorage.getItem(SECTION_STORAGE_KEY);
+            const parsed = JSON.parse(raw || '[]');
+            if (Array.isArray(parsed)) collapsedSections = new Set(parsed);
+        } catch (_) {
+            collapsedSections = new Set();
+        }
+        const saveCollapsedSections = () => {
+            try {
+                localStorage.setItem(SECTION_STORAGE_KEY, JSON.stringify([...collapsedSections]));
+            } catch (_) {
+                // Ignore storage write errors.
+            }
+        };
         document.querySelectorAll('.sidebar__nav-section-title').forEach((title) => {
-            title.addEventListener('click', () => {
-                const section = title.parentElement;
-                section.classList.toggle('sidebar__nav-section--collapsed');
+            const section = title.parentElement;
+            const sectionId = section && section.dataset ? section.dataset.sectionId : '';
+            if (sectionId && collapsedSections.has(sectionId)) {
+                section.classList.add('sidebar__nav-section--collapsed');
+                title.setAttribute('aria-expanded', 'false');
+            } else {
+                title.setAttribute('aria-expanded', 'true');
+            }
+            const toggleSection = () => {
+                const isCollapsed = section.classList.toggle('sidebar__nav-section--collapsed');
+                title.setAttribute('aria-expanded', String(!isCollapsed));
+                if (sectionId) {
+                    if (isCollapsed) collapsedSections.add(sectionId);
+                    else collapsedSections.delete(sectionId);
+                    saveCollapsedSections();
+                }
+            };
+            title.addEventListener('click', toggleSection);
+            title.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    toggleSection();
+                }
             });
         });
     },
@@ -426,8 +462,12 @@ const Router = {
         // Update sidebar
         Sidebar.setActive(hash);
 
-        // Update title
+        // Update title & mobile toolbar context
         document.title = page.title;
+        const mobileContext = document.querySelector('.mobile-toolbar__context');
+        if (mobileContext) {
+            mobileContext.textContent = String(page.title || '').split('·')[0].trim() || '控制台';
+        }
 
         // Load module if needed
         const loadAndInit = () => {

@@ -200,6 +200,7 @@ function initSettingsPage() {
 
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">通用设置</div>
             <h1 class="page-title">通用设置</h1>
             <p class="page-subtitle">代理超时、Plan/智能体订阅计费与 WebDAV 同步设置</p>
         </div>
@@ -258,7 +259,7 @@ function initSettingsPage() {
                     多台电脑共用代理时，用 WebDAV 同步配置与聚合用量。
                 </p>
                 <form id="syncConfigForm" onsubmit="saveSyncSettings(event)">
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                    <div class="form-grid-2col">
                         <label>WebDAV 服务器地址
                             <input name="base_url" id="syncBaseUrl" required
                                    placeholder="https://dav.example.com/remote.php/dav/files/user">

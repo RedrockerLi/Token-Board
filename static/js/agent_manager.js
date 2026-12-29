@@ -26,9 +26,9 @@ async function loadAgentSubscriptions() {
                 ).join('<br>') || '—'}</td>
                 <td>${esc(agentDate(item.valid_from))}</td>
                 <td>${item.ends_on ? `结束于 ${esc(agentDate(item.ends_on))}` : '有效'}</td>
-                <td>
+                <td class="td-actions">
                     <button class="btn btn--sm" onclick="editAgentSubscription(${item.id})">编辑</button>
-                    <button class="btn btn--sm" style="color:var(--color-danger);" onclick="deleteAgentSubscription(${item.id}, '${esc(item.name)}')">删除</button>
+                    <button class="btn btn--sm btn--danger" onclick="deleteAgentSubscription(${item.id}, '${esc(item.name)}')">删除</button>
                 </td>
             </tr>
         `).join('');
@@ -115,7 +115,7 @@ async function saveAgentSubscription(event) {
 }
 
 async function deleteAgentSubscription(id, name) {
-    if (!confirm(`确定删除订阅“${name}”？`)) return;
+    if (!await showConfirm(`确定删除订阅“${name}”？`, { danger: true })) return;
     try {
         await proxyApi(`/api/proxy/agent-subscriptions/${id}`, { method: 'DELETE' });
         ConfigSync.markDirty();
@@ -149,9 +149,9 @@ async function loadAgentSoftware() {
                     const sub = agentSubscriptions.find((row) => row.id === id);
                     return sub ? esc(sub.name) : `ID:${id}`;
                 }).join('、') || '未绑定'}</td>
-                <td>
+                <td class="td-actions">
                     <button class="btn btn--sm" onclick="editAgentSoftware(${item.id})">编辑</button>
-                    <button class="btn btn--sm" style="color:var(--color-danger);" onclick="deleteAgentSoftware(${item.id}, '${esc(item.name)}')">删除</button>
+                    <button class="btn btn--sm btn--danger" onclick="deleteAgentSoftware(${item.id}, '${esc(item.name)}')">删除</button>
                 </td>
             </tr>
         `).join('');
@@ -215,7 +215,7 @@ function addAgentSubscriptionBindingRow(subscriptionId = '') {
                 return `<option value="${item.id}"${selected}>${esc(item.name)}${suffix}</option>`;
             }).join('')}
         </select>
-        <button type="button" class="btn btn--sm" style="color:var(--color-danger);">删除</button>`;
+        <button type="button" class="btn btn--sm btn--danger">删除</button>`;
     const button = row.querySelector('button');
     button.onclick = () => row.remove();
     target.appendChild(row);
@@ -254,7 +254,7 @@ async function saveAgentSoftware(event) {
 }
 
 async function deleteAgentSoftware(id, name) {
-    if (!confirm(`确定删除软件“${name}”？`)) return;
+    if (!await showConfirm(`确定删除软件“${name}”？`, { danger: true })) return;
     try {
         await proxyApi(`/api/proxy/agent-software/${id}`, { method: 'DELETE' });
         ConfigSync.markDirty();
@@ -271,6 +271,7 @@ function initAgentSubscriptionsPage() {
     el.dataset.initialized = '1';
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">智能体管理</div>
             <h1 class="page-title">订阅管理</h1>
             <p class="page-subtitle">记录智能体相关订阅。费用按每个计费周期物化时的有效 Agent 归属；解绑或改绑不会改写已生成的账单。</p>
             <button class="btn btn--primary" onclick="openAgentSubscriptionModal()">+ 添加订阅</button>
@@ -303,6 +304,7 @@ function initAgentSoftwarePage() {
     el.dataset.initialized = '1';
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">智能体管理</div>
             <h1 class="page-title">软件管理</h1>
             <p class="page-subtitle">配置智能体软件来源。一个订阅同一时点只绑定一个 Agent；解绑或改绑会从后续计费周期生效。</p>
             <button class="btn btn--primary" onclick="openAgentSoftwareModal()">+ 添加软件</button>

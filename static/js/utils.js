@@ -216,6 +216,88 @@ function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// ── Styled confirmation modal (falls back to native confirm in headless stubs) ──
+
+function showConfirm(message, options) {
+    var opts = options || {};
+    var modal = (typeof document !== 'undefined' && document &&
+        typeof document.getElementById === 'function')
+        ? document.getElementById('confirmModal') : null;
+    var okBtn = modal ? document.getElementById('confirmModalOk') : null;
+    if (!modal || !okBtn) {
+        if (typeof confirm === 'function') {
+            return Promise.resolve(!!confirm(message));
+        }
+        return Promise.resolve(true);
+    }
+
+    return new Promise(function (resolve) {
+        var titleEl = document.getElementById('confirmModalTitle');
+        var msgEl = document.getElementById('confirmModalMessage');
+        var cancelBtn = document.getElementById('confirmModalCancel');
+        var closeBtn = document.getElementById('confirmModalClose');
+
+        if (titleEl) {
+            titleEl.textContent = opts.title || (opts.danger ? '确认删除' : '确认操作');
+        }
+        if (msgEl) msgEl.textContent = String(message == null ? '' : message);
+        okBtn.textContent = opts.confirmText || (opts.danger ? '确认删除' : '确定');
+        if (cancelBtn) cancelBtn.textContent = opts.cancelText || '取消';
+        okBtn.className = opts.danger ? 'btn btn--danger-solid' : 'btn btn--primary';
+
+        var settled = false;
+        function cleanup(result) {
+            if (settled) return;
+            settled = true;
+            okBtn.removeEventListener('click', onOk);
+            if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
+            if (closeBtn) closeBtn.removeEventListener('click', onCancel);
+            modal.removeEventListener('click', onOverlay);
+            document.removeEventListener('keydown', onKeydown);
+            if (typeof closeModal === 'function') {
+                closeModal('confirmModal');
+            } else {
+                modal.style.display = 'none';
+                modal.setAttribute('aria-hidden', 'true');
+            }
+            resolve(result);
+        }
+
+        function onOk() { cleanup(true); }
+        function onCancel() { cleanup(false); }
+        function onOverlay(ev) { if (ev.target === modal) cleanup(false); }
+        function onKeydown(ev) {
+            if (ev.key === 'Escape') {
+                ev.preventDefault();
+                cleanup(false);
+            } else if (ev.key === 'Enter' && document.activeElement !== cancelBtn) {
+                ev.preventDefault();
+                cleanup(true);
+            }
+        }
+
+        okBtn.addEventListener('click', onOk);
+        if (cancelBtn) cancelBtn.addEventListener('click', onCancel);
+        if (closeBtn) closeBtn.addEventListener('click', onCancel);
+        modal.addEventListener('click', onOverlay);
+        document.addEventListener('keydown', onKeydown);
+
+        if (typeof openModal === 'function') {
+            openModal('confirmModal');
+        } else {
+            modal.style.display = '';
+            modal.setAttribute('aria-hidden', 'false');
+        }
+        if (typeof okBtn.focus === 'function') {
+            if (typeof setTimeout === 'function') {
+                setTimeout(function () { okBtn.focus(); }, 0);
+            } else {
+                okBtn.focus();
+            }
+        }
+    });
+}
+
 // ── Themeable select menus ───────────────────────────────────────────────
 // Browsers do not expose enough styling hooks for the native option popup.
 // Keep each native select as the form/value source, but mirror it with an

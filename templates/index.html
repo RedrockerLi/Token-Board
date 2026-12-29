@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI API 用量可视化</title>
+    <title>Token Board</title>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts-gl@2.0.8/dist/echarts-gl.min.js"
             onload="window.__tokenBoardEchartsGLLoaded = true;"
@@ -28,83 +28,79 @@
 
         <nav class="sidebar__nav">
             <!-- Data Analysis Section -->
-            <div class="sidebar__nav-section">
-                <div class="sidebar__nav-section-title">
+            <div class="sidebar__nav-section" data-section-id="analytics">
+                <div class="sidebar__nav-section-title" role="button" tabindex="0" aria-expanded="true">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
-                    数据面板
+                    <span class="sidebar__nav-section-label">数据面板</span>
+                    <svg class="sidebar__nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <a class="sidebar__nav-item" href="#/dashboard">
+                <a class="sidebar__nav-item" href="#/dashboard" title="用量仪表盘">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
                     <span>用量仪表盘</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/proxy/billing">
+                <a class="sidebar__nav-item" href="#/proxy/billing" title="消费报告">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
                     <span>消费报告</span>
                 </a>
             </div>
 
             <!-- Agent Management Section -->
-            <div class="sidebar__nav-section">
-                <div class="sidebar__nav-section-title">
+            <div class="sidebar__nav-section" data-section-id="agents">
+                <div class="sidebar__nav-section-title" role="button" tabindex="0" aria-expanded="true">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 21c.8-4 3.1-6 7-6s6.2 2 7 6"/><path d="M18 4v4M16 6h4"/></svg>
-                    智能体管理
+                    <span class="sidebar__nav-section-label">智能体管理</span>
+                    <svg class="sidebar__nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <a class="sidebar__nav-item" href="#/agent/subscriptions">
+                <a class="sidebar__nav-item" href="#/agent/subscriptions" title="订阅管理">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>
                     <span>订阅管理</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/agent/software">
+                <a class="sidebar__nav-item" href="#/agent/software" title="软件管理">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
                     <span>软件管理</span>
                 </a>
             </div>
 
             <!-- Proxy Management Section -->
-            <div class="sidebar__nav-section">
-                <div class="sidebar__nav-section-title">
+            <div class="sidebar__nav-section" data-section-id="proxy">
+                <div class="sidebar__nav-section-title" role="button" tabindex="0" aria-expanded="true">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                    代理管理
+                    <span class="sidebar__nav-section-label">代理管理</span>
+                    <svg class="sidebar__nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <a class="sidebar__nav-item" href="#/proxy/accounts">
+                <a class="sidebar__nav-item" href="#/proxy/accounts" title="上游账户">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                     <span>上游账户</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/proxy/aggregates">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                <a class="sidebar__nav-item" href="#/proxy/aggregates" title="上游账户聚合">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
                     <span>上游账户聚合</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/proxy/keys">
+                <a class="sidebar__nav-item" href="#/proxy/keys" title="本地密钥">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="12" r="3"/><path d="M10 9v2l7 7"/><path d="M21 17l-1.5-1.5"/></svg>
                     <span>本地密钥</span>
                 </a>
-                <!-- moved to General Settings: <a class="sidebar__nav-item" href="#/settings/pricing">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
-                    <span>模型定价</span>
-                </a> -->
-                <a class="sidebar__nav-item" href="#/proxy/logs">
+                <a class="sidebar__nav-item" href="#/proxy/logs" title="请求日志">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
                     <span>请求日志</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/proxy/perf">
+                <a class="sidebar__nav-item" href="#/proxy/perf" title="性能监控">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                     <span>性能监控</span>
                 </a>
-                <!-- moved to General Settings: <a class="sidebar__nav-item" href="#/settings/general">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <span>设置</span>
-                </a> -->
             </div>
             <!-- General Settings Section -->
-            <div class="sidebar__nav-section">
-                <div class="sidebar__nav-section-title">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><circle cx="12" cy="12" r="3"/></svg>
-                    通用设置
+            <div class="sidebar__nav-section" data-section-id="settings">
+                <div class="sidebar__nav-section-title" role="button" tabindex="0" aria-expanded="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                    <span class="sidebar__nav-section-label">通用设置</span>
+                    <svg class="sidebar__nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
                 </div>
-                <a class="sidebar__nav-item" href="#/settings/pricing">
+                <a class="sidebar__nav-item" href="#/settings/pricing" title="模型定价">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg>
                     <span>模型定价</span>
                 </a>
-                <a class="sidebar__nav-item" href="#/settings/general">
+                <a class="sidebar__nav-item" href="#/settings/general" title="设置">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.324.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.24-.438.613-.431.992a6.759 6.759 0 010 .255c-.007.378.138.75.43.99l1.005.828c.424.35.534.954.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.57 6.57 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.28c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.02-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.992a6.932 6.932 0 010-.255c.007-.378-.138-.75-.43-.99l-1.004-.828a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.087.22-.128.332-.183.582-.495.644-.869l.214-1.281z"/><circle cx="12" cy="12" r="3"/></svg>
                     <span>设置</span>
                 </a>
@@ -157,32 +153,32 @@
             <!-- Stats Cards Row -->
             <div class="stats-grid" id="statsGrid">
                 <div class="stat-card stat-card--highlight">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#B45F45;"></span><span class="stat-card__label-text">总Token使用量</span></div>
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">总Token使用量</span></div>
                     <div class="stat-card__value number-lg" id="statTotalTokens">--</div>
                     <div class="stat-card__sub">跨月份</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#927CA6;"></span><span class="stat-card__label-text">总请求数</span></div>
+                <div class="stat-card stat-card--neutral">
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">总请求数</span></div>
                     <div class="stat-card__value number-lg" id="statRequests">--</div>
                     <div class="stat-card__sub">API 调用次数</div>
                 </div>
                 <div class="stat-card stat-card--cost">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#A75558;"></span><span class="stat-card__label-text">总消费</span></div>
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">总消费</span></div>
                     <div class="stat-card__value number-lg" id="statCost">--</div>
                     <div class="stat-card__sub" id="statCostSub">CNY · 跨月份</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#6F8A5D;"></span><span class="stat-card__label-text">输入Token</span></div>
+                <div class="stat-card stat-card--neutral">
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">输入Token</span></div>
                     <div class="stat-card__value number-lg" id="statInputTokens">--</div>
                     <div class="stat-card__sub">缓存命中 + 未命中</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#6E8B77;"></span><span class="stat-card__label-text">输出Token</span></div>
+                <div class="stat-card stat-card--neutral">
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">输出Token</span></div>
                     <div class="stat-card__value number-lg" id="statOutputTokens">--</div>
                     <div class="stat-card__sub">模型生成的输出</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-card__label"><span class="icon-dot" style="background:#C08B42;"></span><span class="stat-card__label-text">缓存命中Token</span></div>
+                <div class="stat-card stat-card--subtle-accent">
+                    <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">缓存命中Token</span></div>
                     <div class="stat-card__value number-lg" id="statCacheHitTokens">--</div>
                     <div class="stat-card__sub">输入缓存命中</div>
                 </div>
@@ -288,6 +284,21 @@
             <button class="modal__close" onclick="closeMoreUsersModal()">&times;</button>
         </div>
         <div id="moreUsersList" style="max-height:55vh;overflow-y:auto;padding:2px 0;"></div>
+    </div>
+</div>
+
+<!-- ═══ Modal: 通用确认弹窗 ═══ -->
+<div class="modal-overlay" id="confirmModal" style="display:none" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal modal--confirm">
+        <div class="modal__header">
+            <h3 id="confirmModalTitle">确认操作</h3>
+            <button class="modal__close" type="button" id="confirmModalClose" aria-label="关闭">&times;</button>
+        </div>
+        <div class="confirm-modal__message" id="confirmModalMessage"></div>
+        <div class="modal__actions">
+            <button class="btn" type="button" id="confirmModalCancel">取消</button>
+            <button class="btn btn--primary" type="button" id="confirmModalOk">确定</button>
+        </div>
     </div>
 </div>
 

@@ -51,6 +51,12 @@ add_test(
 )
 
 add_test(
+    NAME frontend_theme_manager
+    COMMAND ${NODE_EXECUTABLE}
+            ${CMAKE_CURRENT_LIST_DIR}/test_theme_manager.js
+)
+
+add_test(
     NAME frontend_proxy_manager_key_order
     COMMAND ${NODE_EXECUTABLE}
             ${CMAKE_CURRENT_LIST_DIR}/test_proxy_manager_key_order.js

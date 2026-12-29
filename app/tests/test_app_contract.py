@@ -422,6 +422,61 @@ class AppContractTest(AppDatabaseTestCase):
         self.assertNotIn("project", result["items"][0])
         self.assertNotIn("session_id", result["items"][0])
 
+    def test_request_logs_optional_filters(self) -> None:
+        db = self.proxy_database()
+        alpha_id = db.create_account({
+            "name": "Alpha-Upstream", "account_type": "api",
+            "base_url": "http://alpha.test", "upstream_keys": ["sk-a"],
+        })
+        beta_id = db.create_account({
+            "name": "Beta-Upstream", "account_type": "api",
+            "base_url": "http://beta.test", "upstream_keys": ["sk-b"],
+        })
+        with sqlite_connection(self.proxy_path) as conn:
+            rows = [
+                ("f-1", alpha_id, "gpt-5-mini", 200, "2026-08-04T01:00:00Z"),
+                ("f-2", alpha_id, "claude-opus-4", 502, "2026-08-04T02:00:00Z"),
+                ("f-3", beta_id, "gpt-5-mini", 200, "2026-08-04T03:00:00Z"),
+                ("f-4", beta_id, "gemini-2.5-pro", 429, "2026-08-04T04:00:00Z"),
+            ]
+            for event_id, acct_id, model, status, ts in rows:
+                conn.execute(
+                    "INSERT INTO request_log(event_id,source_kind,account_id,"
+                    "model,status_code,requested_at,pricing_status) "
+                    "VALUES(?,?,?,?,?,?,'frozen')",
+                    (event_id, "proxy", acct_id, model, status, ts),
+                )
+            conn.commit()
+
+        by_account = db.get_request_logs(account="alpha")
+        self.assertEqual(by_account["total"], 2)
+        self.assertEqual({item["model"] for item in by_account["items"]},
+                         {"gpt-5-mini", "claude-opus-4"})
+
+        by_model = db.get_request_logs(model="GPT-5")
+        self.assertEqual(by_model["total"], 2)
+
+        only_ok = db.get_request_logs(status="ok")
+        self.assertEqual(only_ok["total"], 2)
+        self.assertTrue(all(200 <= item["status_code"] < 300 for item in only_ok["items"]))
+
+        only_err = db.get_request_logs(status="error")
+        self.assertEqual(only_err["total"], 2)
+        self.assertEqual({item["status_code"] for item in only_err["items"]}, {502, 429})
+
+        exact_code = db.get_request_logs(account="alpha", status="502")
+        self.assertEqual(exact_code["total"], 1)
+        self.assertEqual(exact_code["items"][0]["model"], "claude-opus-4")
+
+        app = create_app(str(self.proxy_path), testing=True,
+                         start_background_tasks=False)
+        client = app.test_client()
+        resp = client.get("/api/proxy/logs?account=beta&status=error")
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.get_json()
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["items"][0]["model"], "gemini-2.5-pro")
+
     def test_perf_bucket_is_iso(self) -> None:
         db = self.proxy_database()
         account_id = db.create_account({

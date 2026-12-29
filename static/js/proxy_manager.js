@@ -856,7 +856,10 @@ function isPendingAccountDeletion(account) {
 }
 
 async function cancelAccountDeletion(id) {
-    if (!confirm('确定取消该账户的到期删除吗？\n\n账户及尚未到期的上游密钥将恢复使用。')) return;
+    if (!await showConfirm('确定取消该账户的到期删除吗？\n\n账户及尚未到期的上游密钥将恢复使用。', {
+        title: '取消到期删除',
+        confirmText: '恢复使用',
+    })) return;
     try {
         await proxyApi(`/api/proxy/accounts/${id}/cancel-deletion`, { method: 'POST' });
         ConfigSync.markDirty();
@@ -1031,7 +1034,7 @@ async function deleteAccount(id, name, accountType) {
     const bound = keys.filter((k) => k.account_id === id).length;
 
     if (bound === 0) {
-        if (!confirm(`确定删除账户 "${name}"？${opNote}`)) return;
+        if (!await showConfirm(`确定删除账户 "${name}"？${opNote}`, { danger: true })) return;
         await _doDeleteAccount(id, 'detach', isSubscription);
         return;
     }
@@ -1114,7 +1117,10 @@ let _accountDuplicatePending = false;
  *  随后直接打开新账户的编辑弹窗——只需改一个参数即可保存。 */
 async function duplicateAccount(id, name, btn) {
     if (_accountDuplicatePending) return;
-    if (!confirm(`复制账户「${name}」？\n\n将按已保存的配置创建一个新账户（含本机上游密钥）；订阅账户会作为独立账户计入费用。`)) return;
+    if (!await showConfirm(`复制账户「${name}」？\n\n将按已保存的配置创建一个新账户（含本机上游密钥）；订阅账户会作为独立账户计入费用。`, {
+        title: '复制账户',
+        confirmText: '确认复制',
+    })) return;
     _accountDuplicatePending = true;
     if (btn) { btn.disabled = true; btn.textContent = '复制中...'; }
     try {
@@ -1173,6 +1179,7 @@ function initAccountsPage() {
     el.dataset.initialized = '1';
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">代理管理</div>
             <h1 class="page-title">上游账户管理</h1>
             <p class="page-subtitle">支持 OpenAI Chat Completions / OpenAI Responses / Anthropic Messages / Google Gemini 的上游服务</p>
             <button class="btn btn--primary" onclick="openAddAccountModal()">+ 添加账户</button>
@@ -1250,7 +1257,7 @@ function initAccountsPage() {
                                 <button type="button" class="btn btn--sm" id="accountModelBtn" style="display:none">更新模型</button>
                                 <button type="button" class="btn btn--sm" id="accountTestConcBtn" style="display:none" title="按当前输入的并发限额测试（无需先保存）">测试并发</button>
                                 <button type="button" class="btn btn--sm" id="accountCancelDeleteBtn" style="display:none" title="恢复账户及尚未到期的上游密钥">取消删除</button>
-                                <button type="button" class="btn btn--sm" id="accountDeleteBtn" style="display:none; color:var(--color-danger);">删除账户</button>
+                                <button type="button" class="btn btn--sm btn--danger" id="accountDeleteBtn" style="display:none;">删除账户</button>
                             </div>
                         </div>
                     </div>
@@ -1266,7 +1273,7 @@ function initAccountsPage() {
                 <div id="deleteAccountMsg" style="padding:10px 0;"></div>
                 <div style="display:flex; flex-direction:column; gap:8px;">
                     <button class="btn" onclick="deleteAccountCascade()">级联删除密钥并删除账户</button>
-                    <button class="btn" style="color:var(--color-danger);" onclick="deleteAccountDetach()">仅解绑密钥（密钥需重新分配）</button>
+                    <button class="btn btn--danger" onclick="deleteAccountDetach()">仅解绑密钥（密钥需重新分配）</button>
                 </div>
             </div>
         </div>
@@ -1298,9 +1305,9 @@ async function loadKeysTable() {
                 <td>${k.account_id == null ? '<span style="color:var(--color-text-tertiary);">未分配</span>' : esc(k.account_name || `ID:${k.account_id}`)}</td>
                 <td>${k.last_used_at ? esc(fmtLocal(k.last_used_at)) : '从未使用'}</td>
                 <td>${k.created_at ? esc(fmtLocal(k.created_at)) : ''}</td>
-                <td>
+                <td class="td-actions">
                     <button class="btn btn--sm" onclick="openEditKeyModal(${k.id})">编辑</button>
-                    <button class="btn btn--sm" onclick="deleteKey(${k.id}, '${jsArg(k.label || k.key_masked)}')" style="color:var(--color-danger);">删除</button>
+                    <button class="btn btn--sm btn--danger" onclick="deleteKey(${k.id}, '${jsArg(k.label || k.key_masked)}')">删除</button>
                 </td>
             </tr>
         `).join('');
@@ -1333,7 +1340,7 @@ function copyKey(text) {
 }
 
 async function deleteKey(id, label) {
-    if (!confirm(`确定删除密钥 "${label}"？\n\n此操作不可恢复，使用该密钥的 AI 工具将立即无法连接。`)) return;
+    if (!await showConfirm(`确定删除密钥 "${label}"？\n\n此操作不可恢复，使用该密钥的 AI 工具将立即无法连接。`, { danger: true })) return;
     try {
         await proxyApi(`/api/proxy/keys/${id}`, { method: 'DELETE' });
         showToast('密钥已删除');
@@ -1412,14 +1419,15 @@ function initKeysPage() {
 
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">代理管理</div>
             <h1 class="page-title">本地密钥管理</h1>
             <p class="page-subtitle">生成密钥供 AI 工具连接代理使用</p>
             <button class="btn btn--primary" onclick="openModal('keyModal')">+ 生成密钥</button>
         </div>
-        <div style="margin-bottom:16px; padding:12px 16px; background:var(--color-surface, #fffdfa); border:1px solid var(--color-border); border-radius:8px; font-size:13px; color:var(--color-text-tertiary);">
-            <strong style="color:var(--color-text-secondary);">配置说明</strong>
+        <div class="info-banner">
+            <strong>配置说明</strong>
             <div style="margin-top:6px;">一把密钥同时支持三种客户端格式，代理根据请求 URL 自动识别并转换为上游格式</div>
-            <div style="margin-top:6px;"><code style="background:var(--color-bg, #f1ece5); padding:2px 6px; border-radius:4px;">BASE_URL = http://localhost:8800/v1</code></div>
+            <div style="margin-top:6px;"><code>BASE_URL = http://localhost:8800/v1</code></div>
         </div>
         <div class="table-scroll">
             <table class="mgmt-table" id="keysTable">
@@ -1440,8 +1448,8 @@ function initKeysPage() {
                     <label>关联账户 <select name="account_id" id="keyAccountSelect" required></select></label>
                     <button type="submit" class="btn btn--primary">生成密钥</button>
                 </form>
-                <div id="generatedKeyDisplay" style="display:none; margin-top:16px; padding:12px; background:#edf5ea; border-radius:8px;">
-                    <strong style="color:#4f7b55">新密钥（仅显示一次）：</strong>
+                <div id="generatedKeyDisplay" class="key-generated-box" style="display:none;">
+                    <strong class="key-generated-box__title">新密钥（仅显示一次）：</strong>
                     <code id="generatedKeyValue" style="word-break:break-all; font-size:14px;"></code>
                     <button class="btn btn--sm" onclick="copyKey(document.getElementById('generatedKeyValue').textContent)" style="margin-top:8px">复制密钥</button>
                 </div>
@@ -1490,9 +1498,9 @@ async function loadAggregatesTable() {
                 <td><div class="mapping-preview">${a.entries ? a.entries.map(e =>
                     `<code>${esc(e.pattern)} → ${esc(e.upstream_account_name || `账户${e.upstream_account_id}`)} / ${esc(e.upstream_model)}</code>`
                 ).join('') : ''}</div></td>
-                <td>
+                <td class="td-actions">
                     <button class="btn btn--sm" onclick="openAggregateModal(${a.id})">编辑</button>
-                    <button class="btn btn--sm" onclick="deleteAggregate(${a.id}, '${jsArg(a.name)}')" style="color:var(--color-danger);">删除</button>
+                    <button class="btn btn--sm btn--danger" onclick="deleteAggregate(${a.id}, '${jsArg(a.name)}')">删除</button>
                 </td>
             </tr>
         `).join('');
@@ -1514,7 +1522,7 @@ function aggRow(pattern, accountId, accountName, upstreamModel) {
         <div class="map-row__actions">
             <button type="button" class="btn btn--sm" onclick="moveAggRow(this, 'up')" title="上移">▲</button>
             <button type="button" class="btn btn--sm" onclick="moveAggRow(this, 'down')" title="下移">▼</button>
-            <button type="button" class="btn btn--sm" onclick="this.closest('.map-row').remove()" style="color:var(--color-danger);" title="删除">✕</button>
+            <button type="button" class="btn btn--sm btn--danger" onclick="this.closest('.map-row').remove()" title="删除">✕</button>
         </div>
     </div>`;
 }
@@ -1629,7 +1637,7 @@ async function saveAggregate(e) {
 }
 
 async function deleteAggregate(id, name) {
-    if (!confirm(`删除聚合账户 "${name}"？\n\n关联此聚合账户的本地密钥将失效。`)) return;
+    if (!await showConfirm(`删除聚合账户 "${name}"？\n\n关联此聚合账户的本地密钥将失效。`, { danger: true })) return;
     try {
         await proxyApi(`/api/proxy/aggregates/${id}`, { method: 'DELETE' });
         showToast('聚合账户已删除');
@@ -1644,6 +1652,7 @@ function initAggregatesPage() {
     el.dataset.initialized = '1';
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">代理管理</div>
             <h1 class="page-title">上游账户聚合</h1>
             <p class="page-subtitle">聚合多个上游账户为一个账户：模型列表即此聚合账户暴露给客户端的全部模型。同一模型可配置多个上游账户，请求从上到下依次使用——当前账户达到并发限额或处于冷却期时自动使用下一个</p>
             <button class="btn btn--primary" onclick="openAggregateModal()">+ 新建聚合账户</button>
@@ -2058,13 +2067,13 @@ async function loadPricingTable() {
                 </td>
                 <td><code>${esc(p.model_pattern)}</code></td>
                 <td>${aliasCell}</td>
-                <td>${sym}${p.input_price.toFixed(4)} / 1M tokens</td>
-                <td>${p.cache_read_price != null ? sym + p.cache_read_price.toFixed(4) + ' / 1M tokens' : '<span style="color:var(--color-text-tertiary);">同输入价</span>'}</td>
-                <td>${sym}${p.output_price.toFixed(4)} / 1M tokens</td>
+                <td class="td-num">${sym}${p.input_price.toFixed(4)} / 1M tokens</td>
+                <td class="td-num">${p.cache_read_price != null ? sym + p.cache_read_price.toFixed(4) + ' / 1M tokens' : '<span style="color:var(--color-text-tertiary);">同输入价</span>'}</td>
+                <td class="td-num">${sym}${p.output_price.toFixed(4)} / 1M tokens</td>
                 <td><span class="badge ${p.currency === 'USD' ? 'badge--type-plan' : 'badge--type-api'}">${esc(p.currency)}</span></td>
-                <td>
+                <td class="td-actions">
                     <button class="btn btn--sm" onclick="editPricing(${p.id})">编辑</button>
-                    <button class="btn btn--sm" onclick="deletePricing(${p.id})">删除</button>
+                    <button class="btn btn--sm btn--danger" onclick="deletePricing(${p.id})">删除</button>
                 </td>
             </tr>
         `;}).join('');
@@ -2172,7 +2181,7 @@ function editPricing(id) {
 }
 
 async function deletePricing(id) {
-    if (!confirm('确定删除此定价条目？')) return;
+    if (!await showConfirm('确定删除此定价条目？', { danger: true })) return;
     try {
         await proxyApi(`/api/proxy/pricing/${id}`, { method: 'DELETE' });
         showToast('定价已删除');
@@ -2189,13 +2198,14 @@ function initPricingPage() {
     el.dataset.initialized = '1';
     el.innerHTML = `
         <div class="page-header">
+            <div class="page-kicker">通用设置</div>
             <h1 class="page-title">模型定价管理</h1>
             <p class="page-subtitle">配置模型基本价格（每百万 token，CNY 默认 / 可选 USD）</p>
             <button class="btn btn--primary" onclick="openAddPricingModal()">+ 添加定价</button>
         </div>
         <div class="table-scroll">
             <table class="mgmt-table pricing-table" id="pricingTable" aria-describedby="pricingOrderHelp">
-                <thead><tr><th class="pricing-order-column">顺序</th><th>模型匹配</th><th>重命名</th><th>输入价格</th><th>缓存命中价格</th><th>输出价格</th><th>货币</th><th>操作</th></tr></thead>
+                <thead><tr><th class="pricing-order-column">顺序</th><th>模型匹配</th><th>重命名</th><th class="th-num">输入价格</th><th class="th-num">缓存命中价格</th><th class="th-num">输出价格</th><th>货币</th><th>操作</th></tr></thead>
                 <tbody></tbody>
             </table>
         </div>

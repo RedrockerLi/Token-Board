@@ -215,7 +215,11 @@ async function selectMoreUser(userId) {
 async function deleteMoreUser(userId, button) {
     var user = allUsers.find(function (item) { return Number(item.id) === Number(userId); });
     var displayName = user ? user.name : String(userId);
-    if (!confirm('确定归档用户「' + displayName + '」的历史数据吗？')) {
+    if (!await showConfirm('确定归档用户「' + displayName + '」的历史数据吗？', {
+        title: '归档历史数据',
+        confirmText: '加入归档',
+        danger: true,
+    })) {
         return;
     }
 
@@ -339,7 +343,7 @@ function buildModelEntries(data) {
                 ? entry.weighted_tokens / visibleTotal : 0;
         } else {
             entry.rank = null;
-            entry.color = '#716B65';
+            entry.color = (typeof getChartTheme === 'function' && getChartTheme().otherColor) || '#C5B9AB';
             entry.visibleShare = 0;
         }
     });
@@ -370,7 +374,7 @@ function buildCalendarModelEntries(data) {
             }, 0),
             visible: false,
             rank: null,
-            color: '#716B65',
+            color: (typeof getChartTheme === 'function' && getChartTheme().otherColor) || '#C5B9AB',
         });
     }
     return entries;
@@ -787,7 +791,11 @@ async function loadTypePie() {
         if (requestKey !== (currentUserId || '') ||
             requestGeneration !== dashboardDataGeneration) return;
         var filtered = data.filter(function (d) { return d.value > 0; });
-        renderPieChart('chartTypePie', filtered, ['#B45F45', '#6E8B77', '#C08B42']);
+        var theme = typeof getChartTheme === 'function' ? getChartTheme() : null;
+        var typePalette = theme
+            ? [theme.palette[0] || '#C2573A', theme.palette[1] || '#457599', theme.palette[2] || '#D4963B']
+            : ['#C2573A', '#457599', '#D4963B'];
+        renderPieChart('chartTypePie', filtered, typePalette);
         loader.style.display = 'none';
     } catch (err) {
         if (requestKey !== (currentUserId || '') ||

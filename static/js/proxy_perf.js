@@ -15,8 +15,46 @@ let chartUpstreamSuccess = null;
 let chartModelLatency = null;
 let chartModelSpeed = null;
 
-// 四幅概览图（请求数/成功率/模型 TTFT/模型速度）统一使用图表主色。
-const PERF_CHART_COLOR = '#B45F45';
+function _perfTheme() {
+    return typeof getChartTheme === 'function' ? getChartTheme() : {
+        primary: '#C2573A',
+        primarySoft: '#D47256',
+        slate: '#457599',
+        slateSoft: '#6190B3',
+        success: '#4A826F',
+        successSoft: '#659C89',
+        warning: '#D4963B',
+        warningSoft: '#E3AE5A',
+        danger: '#BC413B',
+        text: '#231f1d',
+        textSecondary: '#5b544e',
+        textTertiary: '#756c64',
+        surfaceSolid: '#fffdfa',
+        chartAxis: '#cfc6bc',
+        chartGrid: '#eae4db',
+    };
+}
+
+function _perfEmptyOption(text) {
+    var theme = _perfTheme();
+    return Object.assign({
+        title: {
+            text: text,
+            left: 'center',
+            top: 'center',
+            textStyle: { color: theme.textTertiary, fontSize: 13.5, fontWeight: 500 },
+        },
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {});
+}
+
+function _perfTooltip(extra) {
+    if (typeof buildChartTooltip === 'function') return buildChartTooltip(extra);
+    return extra || {};
+}
+
+function _perfAlpha(hex, alpha) {
+    return typeof _hexWithAlpha === 'function' ? _hexWithAlpha(hex, alpha) : hex;
+}
 
 function perfEsc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function(ch) {
@@ -29,6 +67,7 @@ function perfEsc(value) {
 function buildPerfPageHTML() {
     return `
         <div class="page-header">
+            <div class="page-kicker">代理管理</div>
             <h1 class="page-title">代理性能监控</h1>
             <p class="page-subtitle">实时性能指标 · 每 15 秒自动刷新</p>
         </div>
@@ -36,22 +75,22 @@ function buildPerfPageHTML() {
         <!-- Stat Cards -->
         <div class="stats-grid">
             <div class="stat-card stat-card--highlight">
-                <div class="stat-card__label"><span class="icon-dot" style="background:#B45F45;"></span><span class="stat-card__label-text">当前并发</span></div>
+                <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">当前并发</span></div>
                 <div class="stat-card__value number-lg" id="perfConcurrent">--</div>
                 <div class="stat-card__sub">处理中的请求数</div>
             </div>
-            <div class="stat-card">
-                <div class="stat-card__label"><span class="icon-dot" style="background:#927CA6;"></span><span class="stat-card__label-text">请求速率</span></div>
+            <div class="stat-card stat-card--neutral">
+                <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">请求速率</span></div>
                 <div class="stat-card__value number-lg" id="perfRPM">--</div>
                 <div class="stat-card__sub">最近 1 分钟 (RPM)</div>
             </div>
-            <div class="stat-card">
-                <div class="stat-card__label"><span class="icon-dot" style="background:#6F8A5D;"></span><span class="stat-card__label-text">成功率</span></div>
+            <div class="stat-card stat-card--success">
+                <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">成功率</span></div>
                 <div class="stat-card__value number-lg" id="perfSuccessRate">--</div>
                 <div class="stat-card__sub">最近 15 分钟</div>
             </div>
-            <div class="stat-card stat-card--cost">
-                <div class="stat-card__label"><span class="icon-dot" style="background:#C08B42;"></span><span class="stat-card__label-text">平均 TTFT</span></div>
+            <div class="stat-card stat-card--warning">
+                <div class="stat-card__label"><span class="icon-dot"></span><span class="stat-card__label-text">平均 TTFT</span></div>
                 <div class="stat-card__value number-lg" id="perfAvgLatency">--</div>
                 <div class="stat-card__sub">最近 15 分钟 (可观测流式成功请求)</div>
             </div>
@@ -109,106 +148,132 @@ function renderLatencyChart(domId, data) {
     chartLatency = initChart(domId);
     if (!chartLatency) return;
     if (!data || !data.length) {
-        chartLatency.setOption({
-            title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartLatency.setOption(_perfEmptyOption('暂无数据'));
         return;
     }
+    var theme = _perfTheme();
     var labels = data.map(function(d) { return fmtLocalHHMM(d.bucket); }); // HH:MM 本地时间
 
-    chartLatency.setOption({
-        tooltip: {
+    chartLatency.setOption(Object.assign({
+        tooltip: _perfTooltip({
             trigger: 'axis',
             formatter: function(params) {
-                var s = params[0].name + '<br/>';
+                var s = '<b>' + params[0].name + '</b><br/>';
                 params.forEach(function(p) {
-                    s += p.marker + ' ' + p.seriesName + ': ' + p.value + ' ms<br/>';
+                    s += p.marker + ' ' + p.seriesName + ': <b>' + p.value + ' ms</b><br/>';
                 });
                 return s;
             }
-        },
+        }),
         legend: {
             data: ['P50', 'P95', 'P99'],
             bottom: 0,
-            textStyle: { fontSize: 10 }
+            textStyle: { fontSize: 12, color: theme.textSecondary }
         },
-        grid: { left: 60, right: 20, top: 20, bottom: 50 },
-        xAxis: { type: 'category', data: labels, axisLabel: { rotate: 45, fontSize: 10 } },
-        yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+        grid: { left: 60, right: 24, top: 20, bottom: 52 },
+        xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 45, fontSize: 11, color: theme.textTertiary },
+        },
+        yAxis: {
+            type: 'value',
+            axisLabel: { fontSize: 11, color: theme.textTertiary },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+        },
         series: [
             {
                 name: 'P50', type: 'line',
                 data: data.map(function(d) { return d.p50; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#B45F45', width: 2 },
+                itemStyle: { color: theme.slate || '#457599' },
+                lineStyle: { color: theme.slate || '#457599', width: 2.2 },
             },
             {
                 name: 'P95', type: 'line',
                 data: data.map(function(d) { return d.p95; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#C08B42', width: 2 },
+                itemStyle: { color: theme.warning },
+                lineStyle: { color: theme.warning, width: 2 },
             },
             {
                 name: 'P99', type: 'line',
                 data: data.map(function(d) { return d.p99; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#A75558', width: 1.5 },
+                itemStyle: { color: theme.primary },
+                lineStyle: { color: theme.primary, width: 1.75, type: 'dashed' },
             },
         ],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 function renderSpeedChart(domId, data) {
     chartSpeed = initChart(domId);
     if (!chartSpeed) return;
     if (!data || !data.length) {
-        chartSpeed.setOption({
-            title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartSpeed.setOption(_perfEmptyOption('暂无数据'));
         return;
     }
+    var theme = _perfTheme();
     var labels = data.map(function(d) { return fmtLocalHHMM(d.bucket); }); // HH:MM 本地时间
 
-    chartSpeed.setOption({
-        tooltip: {
+    chartSpeed.setOption(Object.assign({
+        tooltip: _perfTooltip({
             trigger: 'axis',
             formatter: function(params) {
-                var s = params[0].name + '<br/>';
+                var s = '<b>' + params[0].name + '</b><br/>';
                 params.forEach(function(p) {
-                    s += p.marker + ' ' + p.seriesName + ': ' + p.value + ' tokens/s<br/>';
+                    s += p.marker + ' ' + p.seriesName + ': <b>' + p.value + ' tokens/s</b><br/>';
                 });
                 return s;
             }
-        },
+        }),
         legend: {
             data: ['P50', 'P95', 'P99'],
             bottom: 0,
-            textStyle: { fontSize: 10 }
+            textStyle: { fontSize: 12, color: theme.textSecondary }
         },
-        grid: { left: 60, right: 20, top: 20, bottom: 50 },
-        xAxis: { type: 'category', data: labels, axisLabel: { rotate: 45, fontSize: 10 } },
-        yAxis: { type: 'value', name: 'tokens/s', axisLabel: { fontSize: 10 } },
+        grid: { left: 60, right: 24, top: 28, bottom: 52 },
+        xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 45, fontSize: 11, color: theme.textTertiary },
+        },
+        yAxis: {
+            type: 'value',
+            name: 'tokens/s',
+            nameTextStyle: { color: theme.textTertiary, fontSize: 11 },
+            axisLabel: { fontSize: 11, color: theme.textTertiary },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+        },
         series: [
             {
                 name: 'P50', type: 'line',
                 data: data.map(function(d) { return d.p50; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#B45F45', width: 2 },
+                itemStyle: { color: theme.slate || '#457599' },
+                lineStyle: { color: theme.slate || '#457599', width: 2.2 },
             },
             {
                 name: 'P95', type: 'line',
                 data: data.map(function(d) { return d.p95; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#C08B42', width: 2 },
+                itemStyle: { color: theme.warning },
+                lineStyle: { color: theme.warning, width: 2 },
             },
             {
                 name: 'P99', type: 'line',
                 data: data.map(function(d) { return d.p99; }),
                 smooth: true, symbol: 'none',
-                lineStyle: { color: '#A75558', width: 1.5 },
+                itemStyle: { color: theme.primary },
+                lineStyle: { color: theme.primary, width: 1.75, type: 'dashed' },
             },
         ],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 /** Date(UTC) → "YYYY-MM-DDTHH:MM:00Z"（与后端 bucket 格式一致） */
@@ -250,105 +315,151 @@ function buildThroughputSeries(data, minutes) {
 function renderRPMChart(domId, data, minutes) {
     chartRPM = initChart(domId);
     if (!chartRPM) return;
+    var theme = _perfTheme();
     // Fill the full minute window — minutes without requests show 0.
     data = buildThroughputSeries(data || [], minutes || 60);
     var labels = data.map(function(d) { return fmtLocalHHMM(d.bucket); });
     var vals = data.map(function(d) { return d.requests; });
 
-    chartRPM.setOption({
-        tooltip: { trigger: 'axis' },
-        grid: { left: 50, right: 20, top: 20, bottom: 40 },
-        xAxis: { type: 'category', data: labels, axisLabel: { rotate: 45, fontSize: 10 } },
-        yAxis: { type: 'value', axisLabel: { fontSize: 10 }, minInterval: 1 },
+    chartRPM.setOption(Object.assign({
+        tooltip: _perfTooltip({ trigger: 'axis' }),
+        grid: { left: 50, right: 20, top: 20, bottom: 44 },
+        xAxis: {
+            type: 'category',
+            data: labels,
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 45, fontSize: 11, color: theme.textTertiary },
+        },
+        yAxis: {
+            type: 'value',
+            axisLabel: { fontSize: 11, color: theme.textTertiary },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+            minInterval: 1,
+        },
         series: [{
             name: '请求数', type: 'line', data: vals,
             smooth: true, symbol: 'circle', symbolSize: 4,
-            lineStyle: { color: PERF_CHART_COLOR, width: 2 },
-            itemStyle: { color: PERF_CHART_COLOR },
-            areaStyle: { color: 'rgba(180,95,69,0.10)' },
+            lineStyle: { color: theme.slate || '#457599', width: 2 },
+            itemStyle: { color: theme.slate || '#457599', borderColor: theme.surfaceSolid, borderWidth: 1.5 },
+            areaStyle: {
+                color: typeof _vGrad === 'function'
+                    ? _vGrad(_perfAlpha(theme.slate || '#457599', 0.16), _perfAlpha(theme.slate || '#457599', 0))
+                    : _perfAlpha(theme.slate || '#457599', 0.10),
+            },
         }],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 function renderUpstreamSuccessRateChart(domId, data) {
     chartUpstreamSuccess = initChart(domId);
     if (!chartUpstreamSuccess) return;
     if (!data || !data.length) {
-        chartUpstreamSuccess.setOption({
-            title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartUpstreamSuccess.setOption(_perfEmptyOption('暂无数据'));
         return;
     }
-    // Success rate per real upstream over the last hour — highest volume first.
+    var theme = _perfTheme();
+    // Success rate per real upstream over the last hour — semantic health colors.
     var names = data.map(function(d) { return d.account_name; });
-    var rates = data.map(function(d) { return d.success_rate; });
+    var bars = data.map(function(d) {
+        var rate = Number(d.success_rate);
+        var color = rate >= 99 ? theme.success : (rate >= 95 ? theme.warning : theme.danger);
+        return {
+            value: rate,
+            itemStyle: {
+                color: typeof _vGrad === 'function' ? _vGrad(_perfAlpha(color, 0.82), color) : color,
+                borderRadius: [5, 5, 0, 0],
+            },
+        };
+    });
 
-    chartUpstreamSuccess.setOption({
-        tooltip: {
+    chartUpstreamSuccess.setOption(Object.assign({
+        tooltip: _perfTooltip({
             trigger: 'item',
             formatter: function(params) {
                 var d = data[params.dataIndex];
-                return perfEsc(d.account_name) + '<br/>成功率: <b>' + d.success_rate + '%</b><br/>'
+                return '<b>' + perfEsc(d.account_name) + '</b><br/>成功率: <b>' + d.success_rate + '%</b><br/>'
                     + '总请求: ' + d.total + ' | 失败: ' + d.errors;
             }
+        }),
+        grid: { left: 50, right: 24, top: 30, bottom: 48 },
+        xAxis: {
+            type: 'category',
+            data: names,
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 30, fontSize: 11, color: theme.textTertiary },
         },
-        grid: { left: 50, right: 30, top: 30, bottom: 40 },
-        xAxis: { type: 'category', data: names, axisLabel: { rotate: 30, fontSize: 10 } },
-        yAxis: { type: 'value', axisLabel: { fontSize: 10 }, min: 0, max: 100 },
+        yAxis: {
+            type: 'value',
+            min: 0,
+            max: 100,
+            axisLabel: { fontSize: 11, color: theme.textTertiary, formatter: '{value}%' },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+        },
         series: [{
             name: '成功率', type: 'bar',
-            data: rates,
-            itemStyle: { color: PERF_CHART_COLOR },
+            data: bars,
             barMaxWidth: 28,
             label: {
-                show: true, position: 'top', fontSize: 10,
+                show: true, position: 'top', fontSize: 11, color: theme.textSecondary,
                 formatter: function(p) { return p.value + '%'; },
             },
         }],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 function renderModelLatencyChart(domId, models) {
     chartModelLatency = initChart(domId);
     if (!chartModelLatency) return;
     if (!models || !models.length) {
-        chartModelLatency.setOption({
-            title: { text: '暂无数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartModelLatency.setOption(_perfEmptyOption('暂无数据'));
         return;
     }
     // Sort by observed TTFT descending.
     models = models.filter(function(m) { return m.avg_ttft_ms != null; });
     if (!models.length) {
-        chartModelLatency.setOption({
-            title: { text: '暂无可观测流式 TTFT 数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartModelLatency.setOption(_perfEmptyOption('暂无可观测流式 TTFT 数据'));
         return;
     }
+    var theme = _perfTheme();
     models.sort(function(a, b) { return b.avg_ttft_ms - a.avg_ttft_ms; });
     var names = models.map(function(m) { return m.model; });
     var latencies = models.map(function(m) { return m.avg_ttft_ms; });
 
-    chartModelLatency.setOption({
-        tooltip: {
+    chartModelLatency.setOption(Object.assign({
+        tooltip: _perfTooltip({
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: function(params) {
                 var m = models[params[0].dataIndex];
-                return perfEsc(m.model) + '<br/>' + params[0].marker + ' TTFT: <b>'
+                return '<b>' + perfEsc(m.model) + '</b><br/>' + params[0].marker + ' TTFT: <b>'
                     + params[0].value + ' ms</b><br/>样本数: ' + m.ttft_samples;
             }
+        }),
+        grid: { left: 55, right: 20, top: 18, bottom: 64 },
+        xAxis: {
+            type: 'category',
+            data: names,
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 30, fontSize: 11, color: theme.textTertiary },
         },
-        grid: { left: 50, right: 20, top: 10, bottom: 60 },
-        xAxis: { type: 'category', data: names, axisLabel: { rotate: 30, fontSize: 10 } },
-        yAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+        yAxis: {
+            type: 'value',
+            axisLabel: { fontSize: 11, color: theme.textTertiary },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+        },
         series: [{
             name: 'TTFT', type: 'bar',
             data: latencies,
-            itemStyle: { color: PERF_CHART_COLOR },
+            itemStyle: {
+                color: typeof _vGrad === 'function' ? _vGrad(_perfAlpha(theme.primary, 0.82), theme.primary) : theme.primary,
+                borderRadius: [5, 5, 0, 0],
+            },
             barMaxWidth: 28,
         }],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 function renderModelSpeedChart(domId, models) {
@@ -356,30 +467,46 @@ function renderModelSpeedChart(domId, models) {
     if (!chartModelSpeed) return;
     models = (models || []).filter(function(m) { return m.avg_output_tps != null; });
     if (!models.length) {
-        chartModelSpeed.setOption({
-            title: { text: '暂无可观测流式速度数据', left: 'center', top: 'center', textStyle: { color: '#746B64', fontSize: 14 } }
-        });
+        chartModelSpeed.setOption(_perfEmptyOption('暂无可观测流式速度数据'));
         return;
     }
+    var theme = _perfTheme();
+    var speedColor = theme.slate || '#457599';
+    var speedTop = theme.slateSoft || '#6190B3';
     models.sort(function(a, b) { return b.avg_output_tps - a.avg_output_tps; });
-    chartModelSpeed.setOption({
-        tooltip: {
+    chartModelSpeed.setOption(Object.assign({
+        tooltip: _perfTooltip({
             trigger: 'axis', axisPointer: { type: 'shadow' },
             formatter: function(params) {
                 var m = models[params[0].dataIndex];
-                return perfEsc(m.model) + '<br/>' + params[0].marker + ' 输出速度: <b>'
+                return '<b>' + perfEsc(m.model) + '</b><br/>' + params[0].marker + ' 输出速度: <b>'
                     + params[0].value.toFixed(2) + ' tokens/s</b><br/>样本数: ' + m.speed_samples;
             }
+        }),
+        grid: { left: 58, right: 20, top: 28, bottom: 64 },
+        xAxis: {
+            type: 'category',
+            data: models.map(function(m) { return m.model; }),
+            axisLine: { lineStyle: { color: theme.chartAxis } },
+            axisTick: { show: false },
+            axisLabel: { rotate: 30, fontSize: 11, color: theme.textTertiary },
         },
-        grid: { left: 55, right: 20, top: 10, bottom: 60 },
-        xAxis: { type: 'category', data: models.map(function(m) { return m.model; }), axisLabel: { rotate: 30, fontSize: 10 } },
-        yAxis: { type: 'value', name: 'tokens/s', axisLabel: { fontSize: 10 } },
+        yAxis: {
+            type: 'value',
+            name: 'tokens/s',
+            nameTextStyle: { color: theme.textTertiary, fontSize: 11 },
+            axisLabel: { fontSize: 11, color: theme.textTertiary },
+            splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+        },
         series: [{
             name: '输出速度', type: 'bar', barMaxWidth: 28,
             data: models.map(function(m) { return m.avg_output_tps; }),
-            itemStyle: { color: PERF_CHART_COLOR },
+            itemStyle: {
+                color: typeof _vGrad === 'function' ? _vGrad(speedTop, speedColor) : speedColor,
+                borderRadius: [5, 5, 0, 0],
+            },
         }],
-    });
+    }, typeof CHART_ANIM !== 'undefined' ? CHART_ANIM : {}));
 }
 
 // ── Data Loading ───────────────────────────────────────────────────────

@@ -5,52 +5,108 @@
  * Functions expect pre-fetched data — no HTTP calls.
  */
 
-// ── Color palette (system-like accent colors with enough separation) ──
-// Keep this small palette for the unrelated proxy charts.  Model charts use
-// generateChartColor(), whose output is based on rank and does not repeat.
-const chartColors = ['#B45F45', '#6E8B77', '#6F8A5D', '#C08B42', '#927CA6', '#A75558', '#8F735B', '#A57B93'];
+// ── Editorial mineral warm-paper chart palette & helpers ──
+// Natural mineral pigments tuned for warm ivory paper (#fffdfa): solid without
+// chalky haze, harmonized around Burnt Terracotta + Prussian Slate + Ochre.
 
-function _chartHslToHex(h, s, l) {
-    s /= 100;
-    l /= 100;
-    var c = (1 - Math.abs(2 * l - 1)) * s;
-    var x = c * (1 - Math.abs((h / 60) % 2 - 1));
-    var m = l - c / 2;
-    var r = 0;
-    var g = 0;
-    var b = 0;
-    if (h < 60) { r = c; g = x; }
-    else if (h < 120) { r = x; g = c; }
-    else if (h < 180) { g = c; b = x; }
-    else if (h < 240) { g = x; b = c; }
-    else if (h < 300) { r = x; b = c; }
-    else { r = c; b = x; }
-    var channel = function (value) {
-        return Math.round((value + m) * 255).toString(16).padStart(2, '0');
+var DEFAULT_CHART_THEME = {
+    palette: [
+        '#C2573A', // Burnt Terracotta
+        '#457599', // Prussian Slate Blue
+        '#D4963B', // Burnished Ochre
+        '#4D8A76', // Mineral Pine Sage
+        '#785D96', // Muted Plum Indigo
+        '#B85A67', // Madder Rose
+        '#4A8391', // Celadon Petrol
+        '#7F944F', // Warm Moss
+        '#C67A4B', // Spiced Sienna
+        '#576E96', // Steel Indigo
+    ],
+    otherColor: '#C5B9AB',
+    baseHue: 32,
+    primary: '#C2573A',
+    primarySoft: '#D47256',
+    primaryStrong: '#9A3F28',
+    primaryLight: '#f6e8e2',
+    primaryRgb: '162, 77, 56',
+    slate: '#457599',
+    slateSoft: '#6190B3',
+    bg: '#f4f1ec',
+    surfaceSolid: '#fffdfa',
+    surfaceSunken: '#eeebe5',
+    text: '#231f1d',
+    textSecondary: '#5b544e',
+    textTertiary: '#756c64',
+    border: 'rgba(59, 50, 44, 0.14)',
+    success: '#4A826F',
+    successSoft: '#659C89',
+    warning: '#D4963B',
+    warningSoft: '#E3AE5A',
+    danger: '#BC413B',
+    agent: '#785D96',
+    chartAxis: '#cfc6bc',
+    chartGrid: '#eae4db',
+    chartFrameOuter: 'rgba(56, 42, 34, 0.24)',
+    chartFrameInner: 'rgba(255, 253, 250, 0.56)',
+    tooltipBg: 'rgba(255, 253, 250, 0.98)',
+    shadowRgb: '61, 48, 39',
+};
+
+function getChartTheme() {
+    return DEFAULT_CHART_THEME;
+}
+
+const chartColors = DEFAULT_CHART_THEME.palette.slice();
+
+function _oklchToHex(L, C, H) {
+    var hRad = ((H % 360) + 360) % 360 * Math.PI / 180;
+    var a = C * Math.cos(hRad);
+    var b = C * Math.sin(hRad);
+    var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    var l = l_ * l_ * l_;
+    var m = m_ * m_ * m_;
+    var s = s_ * s_ * s_;
+    var rLin = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    var gLin = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    var bLin = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    var toSrgb = function (v) {
+        var clamped = Math.max(0, Math.min(1, v));
+        var encoded = clamped <= 0.0031308
+            ? 12.92 * clamped
+            : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+        return Math.round(encoded * 255).toString(16).padStart(2, '0');
     };
-    return '#' + channel(r) + channel(g) + channel(b);
+    return '#' + toSrgb(rLin) + toSrgb(gLin) + toSrgb(bLin);
 }
 
 /**
  * Return the deterministic model color for a zero-based rank.
  *
- * A warm terracotta hue anchors the palette.  Following ranks advance by the
- * golden angle, keeping neighbouring models visually distinct without using
- * a repeating color array.  Small, deterministic saturation/lightness shifts
- * retain the dashboard's muted character while improving stacked-bar
- * separation.  The result depends only on rank, never on the model count.
+ * Ranks 0..9 draw from the hand-tuned 10-color luminous warm-paper palette so
+ * adjacent stacked slices stay light, distinct, and harmonious. Higher ranks
+ * advance by the golden angle in perceptually uniform OKLCH space so colors
+ * never repeat and stay airy rather than dark or muddy.
  */
 function generateChartColor(rank) {
     var value = Number(rank);
     if (!isFinite(value)) value = 0;
     value = Math.max(0, Math.floor(value));
+    var theme = getChartTheme();
+    var palette = theme.palette || DEFAULT_CHART_THEME.palette;
+    if (value < palette.length) {
+        return palette[value];
+    }
+    var overflow = value - palette.length;
     var goldenAngle = 137.50776405003785;
-    var hue = (18 + value * goldenAngle) % 360;
-    var saturationSteps = [46, 40, 44, 38, 48];
-    var lightnessSteps = [49, 45, 53, 47, 51, 43];
-    var saturation = saturationSteps[value % saturationSteps.length];
-    var lightness = lightnessSteps[Math.floor(value / saturationSteps.length) % lightnessSteps.length];
-    return _chartHslToHex(hue, saturation, lightness);
+    var baseHue = theme.baseHue != null ? theme.baseHue : 32;
+    var hue = (baseHue + (overflow + 1) * goldenAngle + 23) % 360;
+    var lightnessSteps = [0.56, 0.52, 0.60, 0.54, 0.58];
+    var chromaSteps = [0.105, 0.118, 0.098, 0.112];
+    var L = lightnessSteps[overflow % lightnessSteps.length];
+    var C = chromaSteps[Math.floor(overflow / lightnessSteps.length) % chromaSteps.length];
+    return _oklchToHex(L, C, hue);
 }
 
 // ── Shared visual style (purely cosmetic — no data semantics) ──
@@ -62,22 +118,49 @@ function _vGrad(top, bottom) {
     ]);
 }
 
+function _hexWithAlpha(hex, alpha) {
+    var clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return hex;
+    var r = parseInt(clean.slice(0, 2), 16);
+    var g = parseInt(clean.slice(2, 4), 16);
+    var b = parseInt(clean.slice(4, 6), 16);
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+}
+
 var CHART_ANIM = {
-    animationDuration: 520,
+    animationDuration: 480,
     animationEasing: 'cubicOut',
-    animationDurationUpdate: 360,
+    animationDurationUpdate: 320,
     // Match the UI font instead of ECharts' default sans
     textStyle: {
-        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif'
+        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif'
     }
 };
-var TOOLTIP_STYLE = {
-    backgroundColor: 'rgba(255,253,249,0.97)',
-    borderColor: 'rgba(59,50,44,0.14)',
-    borderRadius: 12,
-    padding: [10, 13],
-    extraCssText: 'box-shadow: 0 7px 18px rgba(61,48,39,0.12), 0 24px 50px rgba(61,48,39,0.12);'
-};
+
+function buildChartTooltip(extra) {
+    var theme = getChartTheme();
+    return Object.assign({
+        backgroundColor: theme.tooltipBg,
+        borderColor: theme.border,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: [10, 13],
+        textStyle: { color: theme.text, fontSize: 13 },
+        extraCssText: 'box-shadow: 0 7px 18px rgba(' + theme.shadowRgb + ',0.12), 0 24px 50px rgba(' + theme.shadowRgb + ',0.10);'
+    }, extra || {});
+}
+
+function buildChartAxisStyle(extra) {
+    var theme = getChartTheme();
+    return Object.assign({
+        axisLine: { lineStyle: { color: theme.chartAxis } },
+        axisTick: { show: false },
+        axisLabel: { color: theme.textTertiary, fontSize: 11 },
+        splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } },
+    }, extra || {});
+}
+
+var TOOLTIP_STYLE = buildChartTooltip();
 
 // ── Chart lifecycle ──
 
@@ -128,11 +211,16 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
     var dom = document.getElementById(chartId);
     var loader = document.getElementById(loaderId);
     var chart = initChart(chartId);
+    var theme = getChartTheme();
+    var outputTop = theme.warningSoft || '#E3AE5A';
+    var outputBottom = theme.warning || '#D4963B';
+    var inputTop = theme.slateSoft || '#6190B3';
+    var inputBottom = theme.slate || '#457599';
+    var lineColor = theme.primary || '#C2573A';
 
     chart.setOption(Object.assign({
-        tooltip: Object.assign({
+        tooltip: buildChartTooltip({
             trigger: 'axis',
-            textStyle: { color: '#24211F', fontSize: 13 },
             formatter: function (params) {
                 var idx = params[0] && params[0].dataIndex;
                 if (idx == null) return '';
@@ -146,17 +234,17 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
                 html += '消费: <b>' + fmtCost(d.cost) + '</b><br/>';
                 return html;
             }
-        }, TOOLTIP_STYLE),
+        }),
         legend: {
             data: ['输出Token', '输入Token', '消费'],
             bottom: 0,
-            textStyle: { fontSize: 12, color: '#716B65' }
+            textStyle: { fontSize: 12, color: theme.textSecondary }
         },
         grid: { left: 70, right: 70, top: 16, bottom: 40 },
         xAxis: {
             type: 'category',
             data: labels,
-            axisLine: { lineStyle: { color: '#D5CEC5' } },
+            axisLine: { lineStyle: { color: theme.chartAxis } },
             axisTick: { show: false },
             axisLabel: { show: false }
         },
@@ -164,15 +252,15 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
             {
                 type: 'value',
                 axisLabel: {
-                    color: '#746B64',
+                    color: theme.textTertiary,
                     fontSize: 11,
                     formatter: function (v) { return fmtNum(v); }
                 },
-                splitLine: { lineStyle: { color: '#E7E1D9', type: 'dashed' } }
+                splitLine: { lineStyle: { color: theme.chartGrid, type: 'dashed' } }
             },
             {
                 type: 'value',
-                axisLabel: { color: '#746B64', fontSize: 11, formatter: function (v) { return fmtCost(v); } },
+                axisLabel: { color: theme.textTertiary, fontSize: 11, formatter: function (v) { return fmtCost(v); } },
                 splitLine: { show: false }
             }
         ],
@@ -183,7 +271,7 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
                 stack: 'tokens',
                 yAxisIndex: 0,
                 data: outputTokens,
-                itemStyle: { color: _vGrad('#CF876D', '#B45F45') },
+                itemStyle: { color: _vGrad(outputTop, outputBottom) },
                 barMaxWidth: 26
             },
             {
@@ -192,7 +280,7 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
                 stack: 'tokens',
                 yAxisIndex: 0,
                 data: inputTokens,
-                itemStyle: { color: _vGrad('#A8BF92', '#6E8B77'), borderRadius: [4, 4, 0, 0] },
+                itemStyle: { color: _vGrad(inputTop, inputBottom), borderRadius: [5, 5, 0, 0] },
                 barMaxWidth: 26
             },
             {
@@ -200,9 +288,9 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
                 type: 'line',
                 yAxisIndex: 1,
                 data: cost,
-                lineStyle: { color: '#927CA6', width: 2.25 },
-                itemStyle: { color: '#927CA6', borderColor: '#fffdf9', borderWidth: 1.5 },
-                areaStyle: { color: _vGrad('rgba(146,124,166,0.16)', 'rgba(146,124,166,0)') },
+                lineStyle: { color: lineColor, width: 2.25 },
+                itemStyle: { color: lineColor, borderColor: theme.surfaceSolid, borderWidth: 1.5 },
+                areaStyle: { color: _vGrad(_hexWithAlpha(lineColor, 0.13), _hexWithAlpha(lineColor, 0)) },
                 symbol: 'circle',
                 symbolSize: 5
             }
@@ -225,6 +313,7 @@ function renderTimeSeriesChart(chartId, loaderId, labels, outputTokens, inputTok
 function renderPieChart(domId, pieData, colors) {
     var chart = initChart(domId);
     if (!chart) return null;
+    var theme = getChartTheme();
     var palette = colors || [];
     var coloredData = (pieData || []).map(function (item, index) {
         var color = item.color || palette[index] ||
@@ -234,9 +323,8 @@ function renderPieChart(domId, pieData, colors) {
         });
     });
     chart.setOption(Object.assign({
-        tooltip: Object.assign({
+        tooltip: buildChartTooltip({
             trigger: 'item',
-            textStyle: { color: '#24211F' },
             formatter: function (p) {
                 var realTokens = p.data && p.data.real_tokens != null
                     ? p.data.real_tokens : p.value;
@@ -248,7 +336,7 @@ function renderPieChart(domId, pieData, colors) {
                 }
                 return html;
             }
-        }, TOOLTIP_STYLE),
+        }),
         legend: {
             orient: 'vertical',
             right: 10,
@@ -256,7 +344,7 @@ function renderPieChart(domId, pieData, colors) {
             icon: 'circle',
             itemWidth: 9,
             itemHeight: 9,
-            textStyle: { fontSize: 12, color: '#716B65' }
+            textStyle: { fontSize: 12, color: theme.textSecondary }
         },
         series: [{
             type: 'pie',
@@ -264,12 +352,12 @@ function renderPieChart(domId, pieData, colors) {
             center: ['35%', '50%'],
             avoidLabelOverlap: false,
             padAngle: 2,
-            itemStyle: { borderRadius: 7, borderColor: '#F4F1EC', borderWidth: 2 },
+            itemStyle: { borderRadius: 7, borderColor: theme.surfaceSolid, borderWidth: 2 },
             label: { show: false },
             emphasis: {
                 scale: true,
                 scaleSize: 5,
-                label: { show: true, fontSize: 14, fontWeight: 'bold' }
+                label: { show: true, fontSize: 14, fontWeight: 'bold', color: theme.text }
             },
             data: coloredData,
         }]
@@ -517,10 +605,10 @@ var CALENDAR_FRAME_STYLE = {
     // The requested 85%–90% range is represented by its midpoint so the
     // calendar keeps one deterministic size in both month and year views.
     barSizeRatio: 0.88,
-    outerColor: 'rgba(20,20,20,0.45)',
-    outerWidth: 0.8,
-    innerColor: 'rgba(20,20,20,0.22)',
-    innerWidth: 0.4,
+    outerColor: 'rgba(56, 42, 34, 0.24)',
+    outerWidth: 0.78,
+    innerColor: 'rgba(255, 253, 250, 0.56)',
+    innerWidth: 0.55,
 };
 
 function _calendarFrameLoop(x, y, halfWidth, halfDepth, height) {
@@ -549,9 +637,11 @@ function _calendarCubeOutline(x, y, halfWidth, halfDepth, height) {
     ];
 }
 
-function _buildCalendarFrameSeries(days, entries, layout, barSize, gridWidth, gridDepth) {
+function _buildCalendarFrameSeries(days, entries, layout, barSize, gridWidth, gridDepth, theme) {
     var xCategorySize = gridWidth / Math.max(layout.xLabels.length, 1);
     var yCategorySize = gridDepth / Math.max(layout.zLabels.length, 1);
+    var outerColor = (theme && theme.chartFrameOuter) || CALENDAR_FRAME_STYLE.outerColor;
+    var innerColor = (theme && theme.chartFrameInner) || CALENDAR_FRAME_STYLE.innerColor;
     // barSize is expressed in grid coordinates while line3D data uses the
     // category index, so convert the frame's half-size back to data units.
     var halfWidth = barSize[0] / xCategorySize / 2;
@@ -577,7 +667,7 @@ function _buildCalendarFrameSeries(days, entries, layout, barSize, gridWidth, gr
             data: _calendarCubeOutline(
                 coordinate.x, coordinate.y, halfWidth, halfDepth, total),
             lineStyle: {
-                color: CALENDAR_FRAME_STYLE.outerColor,
+                color: outerColor,
                 width: CALENDAR_FRAME_STYLE.outerWidth,
                 opacity: 1,
             },
@@ -603,7 +693,7 @@ function _buildCalendarFrameSeries(days, entries, layout, barSize, gridWidth, gr
                 type: 'line3D',
                 data: innerData,
                 lineStyle: {
-                    color: CALENDAR_FRAME_STYLE.innerColor,
+                    color: innerColor,
                     width: CALENDAR_FRAME_STYLE.innerWidth,
                     opacity: 1,
                 },
@@ -646,11 +736,12 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
             color: entry.color || generateChartColor(entry.rank == null ? index : entry.rank),
         });
     });
+    var theme = getChartTheme();
     var layout = buildCalendar3DLayout(normalizedDays, options.mode, options);
     var xAxisKind = 'week';
     var yAxisKind = 'weekday';
     var axisEndpointStyle = {
-        color: '#51463E',
+        color: theme.textSecondary,
         fontSize: 9,
         fontWeight: 'normal',
     };
@@ -659,6 +750,13 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
     var activeEntries = entries.filter(function (entry) {
         return normalizedDays.some(function (day) { return _calendarModelTokens(day, entry) > 0; });
     });
+    // Stack Other at the base of each 3D column so primary models own the
+    // visible top faces, while keeping legend and tooltip ranked models-first.
+    var stackEntries = activeEntries.filter(function (entry) {
+        return entry.name === 'Other' || entry.visible === false;
+    }).concat(activeEntries.filter(function (entry) {
+        return !(entry.name === 'Other' || entry.visible === false);
+    }));
     // Keep the horizontal footprint of each view, then derive its depth from
     // the number of calendar rows. This gives every calendar cell the same
     // width and depth, so both the month and year views have square bar bases
@@ -678,7 +776,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
     var chart;
 
     function buildSeries() {
-        return activeEntries.map(function (entry) {
+        return stackEntries.map(function (entry) {
             var data = [];
             normalizedDays.forEach(function (day) {
                 var coordinate = layout.coordinates[day.date];
@@ -704,9 +802,9 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                 name: entry.name,
                 type: 'bar3D',
                 stack: 'daily-token-total',
-                // Keep model colors flat; lighting would add highlights and
-                // shadows that obscure the token-color mapping.
-                shading: 'color',
+                // Subtle matte lambert shading gives top/side faces gentle
+                // depth without specular glare or dark shadows.
+                shading: 'lambert',
                 data: data,
                 // Fill the complete x/y category cell so adjacent calendar
                 // bars touch instead of leaving a visible grid gap.
@@ -730,15 +828,14 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
             animationDurationUpdate: 260,
             animationEasing: 'cubicOut',
             textStyle: CHART_ANIM.textStyle,
-            tooltip: Object.assign({
+            tooltip: buildChartTooltip({
                 trigger: 'item',
-                textStyle: { color: '#24211F', fontSize: 13 },
                 formatter: function (params) {
                     var date = params && params.data && params.data.date;
                     return date && dayByDate[date]
                         ? _calendarTooltip(dayByDate[date], activeEntries) : '';
                 },
-            }, TOOLTIP_STYLE),
+            }),
             legend: {
                 type: 'scroll',
                 bottom: 0,
@@ -750,15 +847,26 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                 icon: 'roundRect',
                 itemWidth: 12,
                 itemHeight: 8,
-                textStyle: { fontSize: 12, color: '#716B65' },
+                textStyle: { fontSize: 12, color: theme.textSecondary },
                 formatter: function (name) { return String(name); },
             },
             grid3D: {
                 boxWidth: gridWidth,
                 boxDepth: gridDepth,
                 boxHeight: 78,
-                environment: '#F8F5F0',
-                axisLine: { lineStyle: { color: 'rgba(113,107,101,0.42)' } },
+                environment: theme.surfaceSolid,
+                light: {
+                    main: {
+                        intensity: 0.45,
+                        shadow: false,
+                        alpha: 50,
+                        beta: 30,
+                    },
+                    ambient: {
+                        intensity: 0.78,
+                    },
+                },
+                axisLine: { lineStyle: { color: theme.chartAxis } },
                 axisPointer: { show: false },
                 // Keep the calendar floor clean; the side/back grid planes
                 // should not read like a visible usage scale.
@@ -786,7 +894,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                 max: Math.max(layout.xLabels.length - 1, 0) + 0.5,
                 interval: 1,
                 axisLabel: {
-                    color: '#716B65',
+                    color: theme.textTertiary,
                     fontSize: options.mode === 'year' ? 9 : 11,
                     margin: 10,
                     showMinLabel: true,
@@ -796,7 +904,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                         return _calendarAxisTickLabel(layout.xLabels, value, xAxisKind);
                     },
                 },
-                nameTextStyle: { color: '#716B65', fontSize: 11 },
+                nameTextStyle: { color: theme.textSecondary, fontSize: 11 },
             },
             yAxis3D: {
                 type: 'value',
@@ -807,7 +915,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                 max: Math.max(layout.zLabels.length - 1, 0) + 0.5,
                 interval: 1,
                 axisLabel: {
-                    color: '#716B65',
+                    color: theme.textTertiary,
                     fontSize: 10,
                     margin: 10,
                     showMinLabel: true,
@@ -817,7 +925,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                         return _calendarAxisTickLabel(layout.zLabels, value, yAxisKind);
                     },
                 },
-                nameTextStyle: { color: '#716B65', fontSize: 11 },
+                nameTextStyle: { color: theme.textSecondary, fontSize: 11 },
             },
             zAxis3D: {
                 // Keep the value axis in the coordinate system so bar heights
@@ -838,7 +946,7 @@ function renderCalendar3D(domId, days, modelEntries, calendarOptions) {
                 axisPointer: { show: false },
             },
             series: buildSeries().concat(_buildCalendarFrameSeries(
-                normalizedDays, activeEntries, layout, barSize, gridWidth, gridDepth)),
+                normalizedDays, stackEntries, layout, barSize, gridWidth, gridDepth, theme)),
         });
         chart.resize();
 
