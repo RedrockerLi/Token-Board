@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Token Board">
+  <!-- Standalone monochrome Bauhaus TB mark with transparent pill cutouts -->
+  <g fill="currentColor" transform="translate(-4.6,-4.6) scale(1.072)">
+    <!-- T crossbar + vertical stem -->
+    <path d="M 23 25 H 54 A 3 3 0 0 1 57 28 V 100 A 3 3 0 0 1 54 103 H 43 A 3 3 0 0 1 40 100 V 42 H 23 A 3 3 0 0 1 20 39 V 28 A 3 3 0 0 1 23 25 Z"/>
+    <!-- Upper B bowl with pill cutout -->
+    <path fill-rule="evenodd" d="M 65 25 H 85.5 A 18 18 0 0 1 103.5 43 V 43.5 A 18 18 0 0 1 85.5 61.5 H 65 A 3 3 0 0 1 62 58.5 V 28 A 3 3 0 0 1 65 25 Z M 78.5 38.25 H 82.5 A 5 5 0 0 1 87.5 43.25 V 43.25 A 5 5 0 0 1 82.5 48.25 H 78.5 A 5 5 0 0 1 73.5 43.25 V 43.25 A 5 5 0 0 1 78.5 38.25 Z"/>
+    <!-- Lower B bowl with wider pill cutout -->
+    <path fill-rule="evenodd" d="M 65 66.5 H 90 A 18.25 18.25 0 0 1 108.25 84.75 V 84.75 A 18.25 18.25 0 0 1 90 103 H 65 A 3 3 0 0 1 62 100 V 69.5 A 3 3 0 0 1 65 66.5 Z M 78.5 79.75 H 86.5 A 5 5 0 0 1 91.5 84.75 V 84.75 A 5 5 0 0 1 86.5 89.75 H 78.5 A 5 5 0 0 1 73.5 84.75 V 84.75 A 5 5 0 0 1 78.5 79.75 Z"/>
+  </g>
+</svg>

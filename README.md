@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="static/brand/token-board-banner-dark.svg">
+    <img src="static/brand/token-board-banner.svg" alt="Token Board — 高性能 AI API 代理与用量可视化" width="720">
+  </picture>
+</p>
+
 # Token Board — AI API 代理 + 用量可视化
 
 一个集**高性能 API 代理**与**用量数据可视化**于一体的工具。代理把 AI 工具的请求按不同 API Key 路由到不同的上游账户,自动完成客户端与上游之间的格式转换,并记录每次请求的 Token 消耗与费用;仪表盘把这些数据画成图表,还能把用量和配置同步到 WebDAV,多台电脑共用一套代理配置。
@@ -251,6 +258,7 @@ bash scripts/status.sh
 | [doc/sync.md](doc/sync.md) | WebDAV 同步协议、云端权威事务、高水位检查点、追加模式 |
 | [doc/api-reference.md](doc/api-reference.md) | 全部 API 端点与命令行参数 |
 | [doc/development.md](doc/development.md) | 构建、自测、模拟上游、前端开发 |
+| [doc/brand.md](doc/brand.md) | 品牌标识资产、配色与使用规则 |
 
 ## 致谢
 

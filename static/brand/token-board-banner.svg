@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240" role="img" aria-label="Token Board — AI API 代理与用量可视化">
+  <defs>
+    <linearGradient id="tb-bn-bg" x1="0" y1="0" x2="960" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6F3EE"/>
+      <stop offset="55%" stop-color="#FFFDFA"/>
+      <stop offset="100%" stop-color="#F2ECE4"/>
+    </linearGradient>
+    <radialGradient id="tb-bn-glow" cx="85%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#C2573A" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#C2573A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tb-bn-paper" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFA"/>
+      <stop offset="100%" stop-color="#F3EEE7"/>
+    </linearGradient>
+    <linearGradient id="tb-bn-terra" x1="62" y1="25" x2="104" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CC694E"/>
+      <stop offset="100%" stop-color="#A24D38"/>
+    </linearGradient>
+    <clipPath id="tb-bn-clip">
+      <rect x="1" y="1" width="958" height="238" rx="22"/>
+    </clipPath>
+  </defs>
+
+  <!-- Warm paper hero frame -->
+  <rect x="1" y="1" width="958" height="238" rx="22" fill="url(#tb-bn-bg)" stroke="#DDD3C7" stroke-width="1.5"/>
+  <rect x="1" y="1" width="958" height="238" rx="22" fill="url(#tb-bn-glow)"/>
+
+  <!-- Right architectural mineral-bar rhythm (echoing Bauhaus TB & token usage meters) -->
+  <g clip-path="url(#tb-bn-clip)">
+    <!-- Subtle editorial grid hairlines -->
+    <g stroke="#3B322C" stroke-opacity="0.06" stroke-width="1">
+      <line x1="660" y1="0" x2="660" y2="240"/>
+      <line x1="740" y1="0" x2="740" y2="240"/>
+      <line x1="820" y1="0" x2="820" y2="240"/>
+      <line x1="900" y1="0" x2="900" y2="240"/>
+    </g>
+
+    <!-- Stepped mineral token capsules -->
+    <rect x="748" y="42" width="142" height="22" rx="11" fill="#C2573A"/>
+    <rect x="762" y="49" width="24" height="8" rx="4" fill="#FFFDFA" fill-opacity="0.92"/>
+
+    <rect x="706" y="76" width="184" height="22" rx="11" fill="#231F1D"/>
+    <rect x="720" y="83" width="32" height="8" rx="4" fill="#E3A648"/>
+
+    <rect x="782" y="110" width="108" height="22" rx="11" fill="#457599"/>
+    <rect x="796" y="117" width="18" height="8" rx="4" fill="#FFFDFA" fill-opacity="0.88"/>
+
+    <rect x="730" y="144" width="160" height="22" rx="11" fill="#D4963B"/>
+    <rect x="744" y="151" width="26" height="8" rx="4" fill="#FFFDFA" fill-opacity="0.92"/>
+
+    <rect x="768" y="178" width="122" height="22" rx="11" fill="#4D8A76"/>
+    <rect x="782" y="185" width="20" height="8" rx="4" fill="#FFFDFA" fill-opacity="0.88"/>
+  </g>
+
+  <!-- Primary Bauhaus TB Mark (112x112) -->
+  <g transform="translate(56,64) scale(0.875)">
+    <rect x="2" y="2" width="124" height="124" rx="29" fill="url(#tb-bn-paper)" stroke="#D9CFC3" stroke-width="2"/>
+    <path d="M 23 25 H 54 A 3 3 0 0 1 57 28 V 100 A 3 3 0 0 1 54 103 H 43 A 3 3 0 0 1 40 100 V 42 H 23 A 3 3 0 0 1 20 39 V 28 A 3 3 0 0 1 23 25 Z" fill="#231F1D"/>
+    <path d="M 65 25 H 85.5 A 18 18 0 0 1 103.5 43 V 43.5 A 18 18 0 0 1 85.5 61.5 H 65 A 3 3 0 0 1 62 58.5 V 28 A 3 3 0 0 1 65 25 Z" fill="url(#tb-bn-terra)"/>
+    <rect x="73.5" y="38.25" width="14" height="10" rx="5" fill="#FFFDFA"/>
+    <path d="M 65 66.5 H 90 A 18.25 18.25 0 0 1 108.25 84.75 V 84.75 A 18.25 18.25 0 0 1 90 103 H 65 A 3 3 0 0 1 62 100 V 69.5 A 3 3 0 0 1 65 66.5 Z" fill="#231F1D"/>
+    <rect x="73.5" y="79.75" width="18" height="10" rx="5" fill="#E3A648"/>
+  </g>
+
+  <!-- Hero Title & Tagline -->
+  <text x="200" y="108" fill="#231F1D"
+        font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="46" font-weight="700" letter-spacing="-1.2">Token Board</text>
+
+  <rect x="202" y="124" width="28" height="4" rx="2" fill="#B8523A"/>
+  <text x="242" y="131" fill="#5B544E"
+        font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+        font-size="16" font-weight="500" letter-spacing="0.4">高性能 AI API 代理与用量可视化</text>
+
+  <!-- Feature metadata chips -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.3">
+    <rect x="200" y="154" width="136" height="28" rx="14" fill="#F6E8E2" stroke="#E5C7BC" stroke-width="1"/>
+    <text x="268" y="172" text-anchor="middle" fill="#8F3F2C">Four Wire Formats</text>
+
+    <rect x="346" y="154" width="134" height="28" rx="14" fill="#EEEBE5" stroke="#DBD3C9" stroke-width="1"/>
+    <text x="413" y="172" text-anchor="middle" fill="#4F4740">Multi-Upstream</text>
+
+    <rect x="490" y="154" width="134" height="28" rx="14" fill="#EEEBE5" stroke="#DBD3C9" stroke-width="1"/>
+    <text x="557" y="172" text-anchor="middle" fill="#4F4740">Usage Analytics</text>
+  </g>
+</svg>

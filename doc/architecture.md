@@ -60,6 +60,7 @@ Dashboard V1.7；当前运行 tip 是 Token Board V2.13、Dashboard V2.2，basel
 ├── schema/dashboard/v0,v1,v2/ Dashboard 历史迁移与当前 V2
 ├── schema/transitions/     版本 route 驱动的 V0/V1 数据 transition 插件
 ├── static/                 CSS 与 SPA JavaScript
+│   └── brand/              品牌标识 SVG 资产(见 brand.md)
 ├── templates/index.html    SPA 页面
 └── data/                   运行时 SQLite(token-board.db / dashboard.db)
 ```

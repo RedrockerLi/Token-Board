@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Token Board">
+  <defs>
+    <linearGradient id="tb-fav-paper" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDFA"/>
+      <stop offset="100%" stop-color="#F1EBE2"/>
+    </linearGradient>
+    <linearGradient id="tb-fav-terra" x1="31" y1="11" x2="54" y2="31" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CC694E"/>
+      <stop offset="100%" stop-color="#A24D38"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Optically bolder Bauhaus TB favicon tuned for 16px-32px tabs -->
+  <rect x="1.5" y="1.5" width="61" height="61" rx="15" fill="url(#tb-fav-paper)" stroke="#D5C9BC" stroke-width="1.5"/>
+
+  <!-- T crossbar + stem -->
+  <path d="M 10 11.5 H 26.5 A 1.5 1.5 0 0 1 28 13 V 51 A 1.5 1.5 0 0 1 26.5 52.5 H 20.5 A 1.5 1.5 0 0 1 19 51 V 20.5 H 10 A 1.5 1.5 0 0 1 8.5 19 V 13 A 1.5 1.5 0 0 1 10 11.5 Z" fill="#231F1D"/>
+
+  <!-- Upper B bowl (burnt terracotta) -->
+  <path d="M 32.5 11.5 H 43.5 A 9.5 9.5 0 0 1 53 21 V 21 A 9.5 9.5 0 0 1 43.5 30.5 H 32.5 A 1.5 1.5 0 0 1 31 29 V 13 A 1.5 1.5 0 0 1 32.5 11.5 Z" fill="url(#tb-fav-terra)"/>
+  <rect x="37" y="18.25" width="7.5" height="5.5" rx="2.75" fill="#FFFDFA"/>
+
+  <!-- Lower B bowl (warm ink + burnished ochre counter) -->
+  <path d="M 32.5 33.5 H 46 A 9.5 9.5 0 0 1 55.5 43 V 43 A 9.5 9.5 0 0 1 46 52.5 H 32.5 A 1.5 1.5 0 0 1 31 51 V 35 A 1.5 1.5 0 0 1 32.5 33.5 Z" fill="#231F1D"/>
+  <rect x="37" y="40.25" width="10" height="5.5" rx="2.75" fill="#E3A648"/>
+</svg>

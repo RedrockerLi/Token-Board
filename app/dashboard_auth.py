@@ -23,6 +23,34 @@ from flask import Flask, Response, jsonify, make_response, redirect, request, ur
 
 COOKIE_NAME = "tb_dash_token"
 
+# Brand assets live under /static/brand/, which the guard leaves public.
+_LOGIN_PAGE = (
+    "<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+    "<title>登录 — Token Board</title>"
+    "<link rel='icon' type='image/svg+xml' href='/static/brand/favicon.svg'>"
+    "<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"
+    "'Segoe UI','PingFang SC',sans-serif;display:flex;align-items:center;"
+    "justify-content:center;min-height:100vh;background:#f4f1ec;color:#231f1d}"
+    "form{background:#fffdfa;padding:32px;border-radius:22px;width:320px;"
+    "border:1px solid rgba(59,50,44,.14);"
+    "box-shadow:0 2px 5px rgba(61,48,39,.05),0 14px 34px rgba(61,48,39,.09)}"
+    "img{display:block;width:240px;height:auto;margin:0 0 20px -6px}"
+    "input{width:100%;box-sizing:border-box;padding:10px 12px;margin:0 0 12px;"
+    "border-radius:10px;border:1px solid rgba(59,50,44,.24);"
+    "background:#fff;color:#231f1d;font:inherit}"
+    "input:focus{outline:none;border-color:#a24d38;"
+    "box-shadow:0 0 0 4px rgba(162,77,56,.14)}"
+    "button{width:100%;padding:10px;border:0;border-radius:10px;font:inherit;"
+    "font-weight:600;background:#a24d38;color:#fff;cursor:pointer}"
+    "button:hover{background:#863b29}</style>"
+    "</head><body><form method='post'>"
+    "<img src='/static/brand/token-board-wordmark.svg' alt='Token Board'>"
+    "<input type='password' name='token' placeholder='访问口令' "
+    "aria-label='访问口令' autofocus>"
+    "<button type='submit'>登录</button></form></body></html>"
+)
+
 
 def _safe_login_next(value: str | None) -> str:
     """Allow only same-origin absolute paths for post-login navigation."""
@@ -97,21 +125,7 @@ def install_auth(app: Flask, token: str) -> None:
                 resp.set_cookie(COOKIE_NAME, token, httponly=True, samesite="Lax",
                                 max_age=30 * 24 * 3600)
                 return resp
-        return (
-            "<!doctype html><html lang='zh'><head><meta charset='utf-8'>"
-            "<title>登录 — Token Board</title>"
-            "<style>body{font-family:system-ui;display:flex;align-items:center;"
-            "justify-content:center;min-height:100vh;background:#111;color:#eee}"
-            "form{background:#1c1c1c;padding:32px;border-radius:12px;width:300px}"
-            "input{width:100%;box-sizing:border-box;padding:10px;margin:10px 0;"
-            "border-radius:6px;border:1px solid #444;background:#222;color:#eee}"
-            "button{width:100%;padding:10px;border:0;border-radius:6px;"
-            "background:#3b82f6;color:#fff;cursor:pointer}</style>"
-            "</head><body><form method='post'>"
-            "<h2 style='margin:0'>Token Board 登录</h2>"
-            "<input type='password' name='token' placeholder='访问口令' autofocus>"
-            "<button type='submit'>登录</button></form></body></html>"
-        )
+        return _LOGIN_PAGE
 
     @app.route("/logout", methods=["POST"], endpoint="dashboard_auth.logout")
     def logout():
