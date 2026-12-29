@@ -33,9 +33,5 @@ venv/
 .env.*
 !.env.example
 
-# OS & AI tool artifacts
+# OS artifacts
 .DS_Store
-.agents/
-.agent-teams/
-.claude/
-.codex/
