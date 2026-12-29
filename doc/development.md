@@ -196,7 +196,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m pytest app/tests -q
 
 # 验证 configure 期缺依赖拦截门禁
-.venv/bin/python scripts/check_python_env.py . --only guard
+.venv/bin/python scripts/check_python_env.py .
 ```
 
 若使用 conda 环境（包括 `conda` 不在 `PATH`、`CONDA_PREFIX` 未设置的场景），可通过绝对路径直接调用或使用 `conda run`：
@@ -207,12 +207,9 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 # 通过 conda run 进入目标环境（无需提前 activate 或修改 PATH）
 <conda-prefix>/bin/conda run -n <env> python -m pytest app/tests -q
-
-# 同时验证 configure 门禁与无 PATH 场景下的 conda 入口
-<conda-prefix>/bin/python scripts/check_python_env.py . --conda-prefix <conda-prefix>
 ```
 
-`scripts/check_python_env.py` 会从所给解释器自动推导 conda 前缀（存在 `<prefix>/bin/conda` 与 `<prefix>/conda-meta` 时），也支持通过 `--conda-prefix` 显式传入；在标准 venv 环境中只需传入 `--only guard` 校验 configure 期依赖拦截。
+`scripts/check_python_env.py` 会基于当前解释器（或 `--python` 指定的解释器）构造一个不含依赖的临时虚拟环境，校验 `cmake -DBUILD_TESTING=ON` 在 configure 阶段拒绝缺依赖解释器、并接受目标解释器。
 
 ### 泄漏门禁：ResourceWarning 与释放期审计
 

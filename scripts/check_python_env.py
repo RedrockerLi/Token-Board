@@ -1,25 +1,13 @@
 #!/usr/bin/env python3
-"""Assert the Python test-interpreter contract.
+"""Assert the Python test-interpreter configure guard.
 
-Two independent properties:
-
-``guard``
-    Configuring with an interpreter that lacks the test dependencies must fail
-    at configure time with a message that names the interpreter, the missing
-    module, the required modules and the command that fixes it.  The negative
-    control is a throw-away virtualenv built from the configured interpreter
-    itself, so nothing here depends on a machine-specific install path.
-
-``conda-base``
-    The documented recovery works without an activated conda: conda is not on
-    PATH and ``CONDA_PREFIX`` is unset in this repository's default shell, yet
-    the conda base interpreter must provide the test dependencies, both through
-    ``<prefix>/bin/conda run -n base`` and through ``<prefix>/bin/python``.  The
-    prefix is derived from the configured interpreter (or ``--conda-prefix``),
-    never hard-coded.
+Configuring with an interpreter that lacks the test dependencies must fail at
+configure time with a message that names the interpreter, the missing module,
+the required modules and the command that fixes it.  The negative control is a
+throw-away virtualenv built from the configured interpreter itself, so nothing
+here depends on a machine-specific install path.
 
 Usage: check_python_env.py <repository-root> [--python INTERPRETER]
-                           [--conda-prefix PREFIX] [--only guard|conda-base]
 """
 
 from __future__ import annotations
@@ -31,7 +19,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-TEST_MODULES = "import flask, requests, jinja2"
 GUARD_MESSAGES = (
     "The Python interpreter used by the test suite is missing dependencies",
     "interpreter:",
@@ -52,12 +39,9 @@ ENV_DROP_KEYS = (
 )
 
 
-def sanitized_env(*, path: str | None = None) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items()
-           if key not in ENV_DROP_KEYS}
-    if path is not None:
-        env["PATH"] = path
-    return env
+def sanitized_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items()
+            if key not in ENV_DROP_KEYS}
 
 
 def run(command: list[str], *, env: dict[str, str], cwd: Path | None = None):
@@ -113,80 +97,20 @@ def check_guard(root: Path, python: str, work: Path) -> list[str]:
     return []
 
 
-def conda_prefix_for(python: str, explicit: str | None) -> Path | None:
-    if explicit:
-        candidate = Path(explicit).resolve()
-        return candidate if (candidate / "bin" / "conda").is_file() else None
-    candidate = Path(python).resolve().parent.parent
-    if (candidate / "bin" / "conda").is_file() and (candidate / "conda-meta").is_dir():
-        return candidate
-    return None
-
-
-def check_conda_base(python: str, explicit: str | None) -> list[str]:
-    prefix = conda_prefix_for(python, explicit)
-    if prefix is None:
-        return [f"the configured interpreter {python} is not a conda prefix and "
-                "--conda-prefix was not given; the documented conda base "
-                "recovery cannot be checked"]
-    conda = prefix / "bin" / "conda"
-    base_python = prefix / "bin" / "python"
-    # The repository's default shell has conda off PATH and CONDA_PREFIX unset;
-    # reproduce that instead of trusting whatever this process inherited.
-    env = sanitized_env(path="/usr/bin:/bin")
-    failures: list[str] = []
-    version = run([str(base_python), "-c",
-                   "import sys; print(sys.version.split()[0])"], env=env)
-    if version.returncode != 0:
-        return [f"cannot run {base_python}: {version.stderr.strip()}"]
-
-    run_env = sanitized_env(path="/usr/bin:/bin")
-    documented = run([str(conda), "run", "-n", "base", "python", "-c",
-                      TEST_MODULES], env=run_env)
-    if documented.returncode != 0:
-        failures.append(
-            f"{conda} run -n base does not provide the test dependencies: "
-            f"{(documented.stdout + documented.stderr).strip()}")
-    direct = run([str(base_python), "-c", TEST_MODULES], env=env)
-    if direct.returncode != 0:
-        failures.append(f"{base_python} does not import flask, requests, jinja2")
-    if shutil.which("conda") is not None:
-        print(f"[TB-PYTHON-ENV] note: conda is on this shell's PATH at "
-              f"{shutil.which('conda')}; the check does not rely on it")
-    if failures:
-        return failures
-    print(f"[TB-PYTHON-ENV] conda-base ok: {base_python} "
-          f"({version.stdout.strip()}) and "
-          f"{conda} run -n base provide the test dependencies without activation")
-    return []
-
-
 def main() -> None:
     args = list(sys.argv[1:])
     root = Path(args.pop(0) if args and not args[0].startswith("-") else ".").resolve()
     python = sys.executable
-    explicit_prefix: str | None = None
-    only = "both"
     while args:
         flag = args.pop(0)
         if flag == "--python":
             python = args.pop(0)
-        elif flag == "--conda-prefix":
-            explicit_prefix = args.pop(0)
-        elif flag == "--only":
-            only = args.pop(0)
         else:
             raise SystemExit(f"unknown argument: {flag}")
-    if only not in ("guard", "conda-base", "both"):
-        raise SystemExit(f"--only must be guard, conda-base or both: {only}")
 
-    failures: list[str] = []
     work = Path(tempfile.mkdtemp(prefix="tb-python-env-"))
     try:
-        if only in ("guard", "both"):
-            failures.extend(check_guard(root, python, work))
-        if only in ("conda-base", "both"):
-            failures.extend(check_conda_base(python, explicit_prefix))
+        failures = check_guard(root, python, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if failures:

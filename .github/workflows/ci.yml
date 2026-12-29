@@ -45,7 +45,7 @@ jobs:
         run: |
           python scripts/check_source_size.py .
           python scripts/check_refactor_boundaries.py .
-          python scripts/check_python_env.py . --only guard
+          python scripts/check_python_env.py .
           python scripts/check_readonly_pytest_tree.py .
           python scripts/check_ctest_readonly_recovery.py
           python scripts/check_maintenance_socket_path.py .

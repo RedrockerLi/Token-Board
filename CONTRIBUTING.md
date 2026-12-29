@@ -50,7 +50,7 @@ ctest --test-dir proxy/build -LE "performance|soak" --output-on-failure
 .venv/bin/python scripts/check_refactor_boundaries.py
 .venv/bin/python scripts/check_ctest_registration.py --build-dir proxy/build --source-root .
 .venv/bin/python scripts/check_sqlite_leaks.py .
-.venv/bin/python scripts/check_python_env.py . --only guard
+.venv/bin/python scripts/check_python_env.py .
 .venv/bin/python proxy/tests/start_scripts_configure_test.py
 ```
 
