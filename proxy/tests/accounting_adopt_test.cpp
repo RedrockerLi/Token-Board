@@ -1,4 +1,4 @@
-/// 04-C-12 regression: adopting a second accounting reservation onto the same
+/// Regression test: adopting a second accounting reservation onto the same
 /// thread must trip the premise check in ProxyServer::adopt_accounting_reservation
 /// (proxy/src/core/proxy_server.h), not silently overwrite the hand-off slot.
 ///

@@ -45,7 +45,7 @@ class AgentUsageAdapterTestCase(unittest.TestCase):
             self.assertEqual(event.session_id, session_id)
         self.assertTrue(event.event_id)
 
-    # 02-F-01: the local registry must be one-to-one with the upstream
+    # The local registry must be one-to-one with the upstream
     # registry at its current reference revision (vibe-usage
     # 3f4695e, src/parsers/index.js: 36 keys, including kiki and kilo).
     # A missing or extra kind is a data-coverage defect, not a cosmetic one.
@@ -4273,9 +4273,9 @@ class CodexZstdArchiveTestCase(unittest.TestCase):
     def _require_decoder(self):
         """Return the Zstandard decoder module, failing the test when absent.
 
-        这些用例是 02-F-02 的回归门禁:缺解码库时必须显式失败。静默 skip 会让
-        「冷归档能被解析」与「冷归档又被漏记」在 CI 里表现成同一个绿,而这正是
-        本审计要堵的静默漏记。
+        这些用例是 Codex 冷归档解析的回归门禁：缺解码库时必须显式失败。静默 skip
+        会让「冷归档能被解析」与「冷归档被跳过」在 CI 里表现成同一个绿，掩盖静默
+        漏记风险。
         """
         reader = _zstd_reader()
         if not reader.available():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 import subprocess
 import unittest
 from pathlib import Path
@@ -11,8 +12,10 @@ class StartupContractTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(__file__).resolve().parents[2]
         self.script = (self.root / "start.sh").read_text(encoding="utf-8")
-        self.proxy_script = (self.root / "scripts/start-proxy.sh").read_text(
-            encoding="utf-8")
+        self.proxy_script_path = self.root / "scripts/start-proxy.sh"
+        self.proxy_script = self.proxy_script_path.read_text(encoding="utf-8")
+        self.status_script_path = self.root / "scripts/status.sh"
+        self.status_script = self.status_script_path.read_text(encoding="utf-8")
 
     def test_start_script_is_valid_and_has_two_explicit_modes(self) -> None:
         result = subprocess.run(
@@ -30,7 +33,10 @@ class StartupContractTest(unittest.TestCase):
         self.assertNotIn('systemctl --user enable "$DASHBOARD_SERVICE_NAME"', self.script)
         self.assertNotIn('systemctl --user restart "$DASHBOARD_SERVICE_NAME"', self.script)
         self.assertNotIn("ExecStartPre=", self.script)
-        self.assertIn("disable --now", self.script)
+        self.assertNotIn("token-agent-import", self.script)
+        self.assertNotIn("miniconda3", self.script)
+        self.assertNotIn("anaconda3", self.script)
+        self.assertIn(".venv/bin/python", self.script)
 
     def test_runtime_units_have_distinct_owners(self) -> None:
         self.assertIn("write_proxy_service_unit", self.script)
@@ -61,7 +67,7 @@ class StartupContractTest(unittest.TestCase):
 
     def test_debug_mode_is_foreground_and_restores_active_service(self) -> None:
         result = subprocess.run(
-            ["bash", "-n", str(self.root / "scripts/start-proxy.sh")],
+            ["bash", "-n", str(self.proxy_script_path)],
             check=False, capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -71,6 +77,23 @@ class StartupContractTest(unittest.TestCase):
         self.assertIn("systemctl --user start", self.proxy_script)
         self.assertIn("StandardOutput=null", self.proxy_script)
         self.assertIn("StandardError=journal", self.proxy_script)
+
+    def test_start_proxy_portability_and_safe_daemon(self) -> None:
+        mode = self.proxy_script_path.stat().st_mode
+        self.assertTrue(mode & stat.S_IXUSR, "scripts/start-proxy.sh must be executable")
+        self.assertIn("XDG_CONFIG_HOME", self.proxy_script)
+        self.assertIn(".venv/bin/python", self.proxy_script)
+        self.assertIn("token_proxy.pid", self.proxy_script)
+        self.assertNotIn("pgrep -f", self.proxy_script)
+
+    def test_status_script_is_valid_and_portable(self) -> None:
+        result = subprocess.run(
+            ["bash", "-n", str(self.status_script_path)],
+            check=False, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("TB_NO_SYSTEMD", self.status_script)
+        self.assertIn("import sqlite3", self.status_script)
 
     def test_fast_mode_does_not_run_upgrade_or_restart_services(self) -> None:
         fast_marker = 'echo "[dash] 快速启动模式：不迁移数据库、不重启后台服务"'

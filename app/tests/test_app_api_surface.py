@@ -189,7 +189,7 @@ class AppApiSurfaceTest(AppDatabaseTestCase):
                       "routing", "recovery", "status"):
             self.assertIn(field, payload)
 
-    # ---- TB05-F06 / TB05-F11: content, not only shape -------------------
+    # ---- Seeded API content and V2 billing semantics -------------------
 
     def _today(self) -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -318,7 +318,7 @@ class AppApiSurfaceTest(AppDatabaseTestCase):
             ("surface-model", "surface-model"))
 
     def test_v2_billing_semantics_are_numeric(self) -> None:
-        """TB05-F11: V2 keeps API-equivalent and actual cost separate."""
+        """V2 keeps API-equivalent and actual cost separate."""
         stats = self.client.get("/api/proxy/stats").get_json()
         self.assertEqual((stats["total_requests"], stats["today_requests"],
                           stats["total_tokens"]), (1, 1, 120))

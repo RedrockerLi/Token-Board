@@ -39,11 +39,11 @@ def load_sync_config(db_path: str) -> SyncConfig | None:
 
             # If the old url is just a scheme or malformed, use it as-is with a default folder
             if old_url.count("/") < 3:
-                # Probably just a base URL like "https://dav.jianguoyun.com/dav"
+                # Probably just a base URL like "https://dav.example.com/dav"
                 base = old_url.rstrip("/")
                 folder = rows.get("folder", "token-board-sync")
             else:
-                # Full path like "https://dav.jianguoyun.com/dav/folder/file.db"
+                # Full path like "https://dav.example.com/dav/folder/file.db"
                 # Strip last two segments (folder/file.db) to get base
                 parts = old_url.rstrip("/").rsplit("/", 2)
                 if len(parts) >= 3:

@@ -1,4 +1,4 @@
-/// 04-C-10 regression: releasing one slot wakes one waiter, not the herd.
+/// Regression test: releasing one slot wakes one waiter, not the herd.
 ///
 /// The limiter used to notify_all() on release, so every parked waiter woke,
 /// failed to take the single free slot and went back to sleep.  The structural

@@ -342,8 +342,8 @@ def main() -> None:
             rid, _, st = latest_attempts(db_path, "b2-model")
             assert st == [429, 429, 200], f"B2 chain {st}"
             rows = attempt_rows(db_path, rid)
-            # 04-C-19: the HTTP-status reason stays the prefix, and the attempt
-            # now also carries an excerpt of the upstream body.
+            # The HTTP-status reason stays the prefix, and the attempt error
+            # also carries an excerpt of the upstream body.
             error = rows[0][1]
             assert error.strip(), f"B2 attempt error must not be empty: {rows[0]}"
             assert error.startswith("Upstream returned 429"), (

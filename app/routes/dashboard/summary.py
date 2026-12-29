@@ -1,22 +1,34 @@
 """Homepage Dashboard summary API."""
 
 from collections import defaultdict
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime, timezone
+import os
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.routes.dashboard.common import bp, jsonify, request, _store
 
 
 DECAY_RATE = 0.9
-PROJECT_TIMEZONE = ZoneInfo("Asia/Shanghai")
+
+
+def _default_timezone():
+    """Return the configured default timezone or the host local timezone."""
+
+    configured = os.environ.get("TB_DEFAULT_TIMEZONE", "").strip()
+    if configured:
+        try:
+            return ZoneInfo(configured)
+        except (ZoneInfoNotFoundError, ValueError):
+            return datetime.now().astimezone().tzinfo or timezone.utc
+    return datetime.now().astimezone().tzinfo or timezone.utc
 
 
 def _decay_baseline_month():
     """Return the month used as the weight baseline for this request.
 
     The Dashboard sends its current natural month explicitly.  Direct API
-    callers may omit it; in that case use the project's default timezone so
-    the result does not depend on the host process timezone.
+    callers may omit it; in that case use the configured default timezone or
+    the host local timezone.
     """
 
     year = request.args.get("year", type=int)
@@ -24,7 +36,7 @@ def _decay_baseline_month():
     if year is not None and month is not None and year > 0 and 1 <= month <= 12:
         return year, month
 
-    current = datetime.now(PROJECT_TIMEZONE)
+    current = datetime.now(_default_timezone())
     return current.year, current.month
 
 

@@ -15,13 +15,12 @@ cd ..
 PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
   --token-board-db data/token-board.db \
   --dashboard-db data/dashboard.db \
-  --schema-dir schema \
-  --timezone Asia/Shanghai
+  --schema-dir schema
 cd proxy
 ./build/token_proxy --db ../data/token-board.db --port 8800
 ```
 
-`-DPython3_EXECUTABLE` 指定测试用的解释器（`BUILD_TESTING` 默认开启），例如项目虚拟环境的 `.venv/bin/python`（通过 `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"` 创建）。解析规则、`PY` 兜底与 configure 期依赖校验见「Python 解释器与测试环境」；只构建生产二进制时可用 `-DBUILD_TESTING=OFF` 跳过测试解释器的解析与校验。
+迁移历史 V0 数据库时可通过可选参数 `--timezone <IANA-timezone>` 指定时区，缺省使用本机当前时区。`-DPython3_EXECUTABLE` 指定测试用的解释器（`BUILD_TESTING` 默认开启），例如项目虚拟环境的 `.venv/bin/python`（通过 `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"` 创建）。解析规则、`PY` 兜底与 configure 期依赖校验见「Python 解释器与测试环境」；只构建生产二进制时可用 `-DBUILD_TESTING=OFF` 跳过测试解释器的解析与校验。
 
 数据库升级只在 `bash start.sh --all` 中执行。代理的手动启动和
 `token-maintenance` 都只做 current schema 验证；`--schema-dir` 仅为旧启动命令
@@ -398,4 +397,3 @@ Agent 订阅的实时配置（订阅、实例、价格事件、绑定）与历�
 - **数据库路径与 schema 目录的推导约定**:`data/token-board.db` /
   `data/dashboard.db` → `<仓库>/schema/`；Python coordinator 再选择
   `token-board|dashboard/v<major>`。C++ 只校验已准备好的 Proxy V2 数据库。
-- **代码修改期间防御**：在修改代码时，需要提前停止开机自启动的服务，避免代码修改到一半时开关机导致未完工代码上线运行。

@@ -1,7 +1,7 @@
 """Subscription (plan/agent) FX locking at the billing period start date.
 
-Covers the period_start-lock contract (04-C-06 policy change: a provisional
-rate is never frozen as a financial fact):
+Covers the period_start-lock contract (a provisional rate is never frozen as a
+financial fact):
 
   * a foreign-currency row is finalized only when fx_rates has an exact row for
     period_start (fx_rate_date == period_start afterwards; the rate is never
@@ -196,7 +196,7 @@ class BillingFxLockTest(AppDatabaseTestCase):
             conn.close()
 
     def test_fetch_failure_keeps_provisional_rate_pending(self) -> None:
-        """04-C-06 policy change: a provisional rate is never frozen."""
+        """A provisional rate is never frozen as a financial fact."""
         db = self.proxy_database()
         self._usd_plan(db, valid_from="2026-06-15")
         self._seed_rate("2026-07-01", 6.5)  # nearest earlier, not the start day

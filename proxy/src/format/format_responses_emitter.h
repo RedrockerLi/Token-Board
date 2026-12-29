@@ -20,8 +20,7 @@ private:
     // response.completed early (or with a guessed status).
     std::string deferred_status_;
     // The status string cannot distinguish Length from ContentFilter; keep the
-    // IR reason so the terminal event can write `incomplete_details.reason`
-    // (audit 01-P-12).
+    // IR reason so the terminal event can write `incomplete_details.reason`.
     ir::StopReason deferred_stop_reason_ = ir::StopReason::Unknown;
     ir::Usage last_usage_;
     json terminal_extras_ = json::object();

@@ -1,4 +1,4 @@
-"""02-F-09 transition: the one-time event_id re-key is complete and idempotent.
+"""Legacy event_id transition: one-time re-key is complete and idempotent.
 
 ``record_identity`` replaced the positional record identities with content ones,
 so a row imported before that change keeps an id no adapter will produce again
@@ -56,7 +56,7 @@ class LegacyEventIdRekeyTest(AppDatabaseTestCase):
     def _require_rekey(self):
         rekey = getattr(importer, "rekey_legacy_event_ids", None)
         if rekey is None:
-            self.fail("02-F-09: importer.rekey_legacy_event_ids 不存在"
+            self.fail("importer.rekey_legacy_event_ids 不存在"
                       "（过渡期改键未实现）")
         return rekey
 

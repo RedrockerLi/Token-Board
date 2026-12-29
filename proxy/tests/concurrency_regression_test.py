@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Concurrency/robustness regressions from audit 04 (Wave A).
+"""Concurrency and robustness regressions for proxy runtime behaviour.
 
-Each section pins one audit row through an externally observable fact:
+Each section pins one runtime contract through an externally observable fact:
 
-  C-18  a 429 that names a *terminal* provider quota ("Your project has
-        exceeded its monthly spending cap") must be classified as a five-hour
-        quota cooldown (logged with cooldown_s=18000) so multi-key routes steer
-        traffic around it onto healthy siblings, while a single-key route still
-        forwards to the upstream rather than locally refusing downstream.
-  C-19  the same failure must stay diagnosable: the client-facing message and
-        request_attempts.error keep the upstream's own text.
-  C-07  a proxy that cannot listen must exit non-zero with a clear error
-        instead of idling as if it were serving.
-  C-16  a downstream socket closed with a clean FIN *after the response
-        committed* must be detected promptly (audit 99 E-06: on TCP the clean
-        FIN shows up as POLLIN|POLLRDHUP, not POLLHUP).  The transport
-        contract itself is pinned separately so a platform change is visible.
+  * Terminal provider quota: a 429 that names a *terminal* provider quota
+    ("Your project has exceeded its monthly spending cap") must be classified
+    as a five-hour quota cooldown (logged with cooldown_s=18000) so multi-key
+    routes steer traffic around it onto healthy siblings, while a single-key
+    route still forwards to the upstream rather than locally refusing
+    downstream.
+  * Upstream error visibility: the same failure must stay diagnosable: the
+    client-facing message and request_attempts.error keep the upstream's own
+    text.
+  * Listen failure exit: a proxy that cannot listen must exit non-zero with a
+    clear error instead of idling as if it were serving.
+  * Committed-stream clean FIN: a downstream socket closed with a clean FIN
+    *after the response committed* must be detected promptly (on TCP a clean
+    FIN arrives as POLLIN|POLLRDHUP, not POLLHUP).  The transport contract
+    itself is pinned separately so a platform change is visible.
 
-        Known limitation: a clean FIN arriving *before* the first byte is not
-        asserted, and cannot be detected safely — on TCP a peer that close()s
-        is indistinguishable from one that shutdown(SHUT_WR)s and keeps
-        reading (audit 04 §3.7 states that judgement is intentional, and the
-        non-streaming exits have the same boundary; see
-        client_disconnect_test.py D3/D4).  Only the committed phase is
-        observable, which is what this case pins.
+    Known limitation: a clean FIN arriving *before* the first byte is not
+    asserted, and cannot be detected safely — on TCP a peer that close()s is
+    indistinguishable from one that shutdown(SHUT_WR)s and keeps reading
+    (non-streaming exits have the same boundary; see client_disconnect_test.py
+    D3/D4).  Only the committed phase is observable, which is what this case
+    pins.
 
 Usage:
   concurrency_regression_test.py <token_proxy> <schema_dir> <project_root>
@@ -336,7 +337,7 @@ def check_clean_fin_detected(binary: Path, schema: Path,
             wait_for_health(port)
             # The stream must commit *before* the client leaves: only the
             # committed phase can tell a departing peer apart from one that
-            # half-closed and keeps reading (audit 04 §3.7 recommendation ②).
+            # half-closed and keeps reading.
             body = json.dumps({
                 "model": "clean-fin-model", "stream": True,
                 "mock_simple_stream": True,

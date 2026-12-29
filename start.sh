@@ -37,10 +37,7 @@ PROXY_SERVICE_NAME="${TB_SERVICE_NAME:-token-proxy}"
 PROXY_SERVICE_FILE="${TB_SERVICE_FILE:-$SYSTEMD_USER_DIR/${PROXY_SERVICE_NAME}.service}"
 MAINTENANCE_SERVICE_NAME="${TB_MAINTENANCE_SERVICE_NAME:-token-maintenance}"
 MAINTENANCE_SERVICE_FILE="${TB_MAINTENANCE_SERVICE_FILE:-$SYSTEMD_USER_DIR/${MAINTENANCE_SERVICE_NAME}.service}"
-LEGACY_IMPORT_NAME="${TB_IMPORT_SERVICE_NAME:-token-agent-import}"
-LEGACY_IMPORT_SERVICE_FILE="${TB_IMPORT_SERVICE_FILE:-$SYSTEMD_USER_DIR/${LEGACY_IMPORT_NAME}.service}"
-LEGACY_IMPORT_TIMER_FILE="${TB_IMPORT_TIMER_FILE:-$SYSTEMD_USER_DIR/${LEGACY_IMPORT_NAME}.timer}"
-LEGACY_TIMEZONE="${TB_LEGACY_TIMEZONE:-Asia/Shanghai}"
+LEGACY_TIMEZONE="${TB_LEGACY_TIMEZONE:-}"
 
 START_ALL=false
 DEBUG_MODE=false
@@ -76,21 +73,23 @@ select_python() {
         printf '%s\n' "$candidate"
         return
     fi
-    for candidate in "$(command -v python3 2>/dev/null || true)" \
-                     "$HOME/miniconda3/bin/python3" \
-                     "$HOME/anaconda3/bin/python3"; do
+    for candidate in "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
+                     "$SCRIPT_DIR/.venv/bin/python" \
+                     "$SCRIPT_DIR/venv/bin/python" \
+                     "$(command -v python3 2>/dev/null || true)"; do
         [ -n "$candidate" ] || continue
+        [ -x "$candidate" ] || continue
         if [[ "$candidate" != /* ]]; then
             candidate="$(cd -P "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
         fi
-        if [ -x "$candidate" ] &&
-           "$candidate" -c 'import flask, requests' >/dev/null 2>&1; then
+        if "$candidate" -c 'import flask, requests' >/dev/null 2>&1; then
             printf '%s\n' "$candidate"
             return
         fi
     done
     echo "[ERROR] no Python interpreter with flask and requests was found" >&2
-    echo "        Set TB_PYTHON_BIN=/absolute/path/to/python3 and retry." >&2
+    echo "        Create a virtualenv at $SCRIPT_DIR/.venv (e.g. python3 -m venv .venv && .venv/bin/pip install -e .)" >&2
+    echo "        or set TB_PYTHON_BIN=/absolute/path/to/python3 and retry." >&2
     return 1
 }
 
@@ -138,14 +137,6 @@ stop_managed_pid() {
     echo "[$label] 进程未在 15 秒内退出，强制停止 (PID: $pid)" >&2
     kill -9 "$pid" 2>/dev/null || true
     ! kill -0 "$pid" 2>/dev/null
-}
-
-stop_legacy_import_units() {
-    if ! $HAS_SYSTEMD; then return 0; fi
-    systemctl --user disable --now "$LEGACY_IMPORT_NAME.timer" >/dev/null 2>&1 || true
-    systemctl --user stop "$LEGACY_IMPORT_NAME.service" >/dev/null 2>&1 || true
-    rm -f "$LEGACY_IMPORT_SERVICE_FILE" "$LEGACY_IMPORT_TIMER_FILE"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
 }
 
 write_proxy_service_unit() {
@@ -358,7 +349,6 @@ if $START_ALL; then
             systemctl --user daemon-reload >/dev/null 2>&1 || true
             systemctl --user stop "$PROXY_SERVICE_NAME" "$MAINTENANCE_SERVICE_NAME" >/dev/null 2>&1 || true
             SERVICES_STOPPED_FOR_UPGRADE=true
-            stop_legacy_import_units
             rm -f "$MAINTENANCE_HEALTH"
         else
             [ -f "$PROXY_PID_FILE" ] && rm -f "$PROXY_PID_FILE"
@@ -367,15 +357,20 @@ if $START_ALL; then
         fi
 
         echo "[schema] 检查并升级本地数据库..."
+        SCHEMA_UPGRADE_ARGS=(
+            --token-board-db "$TOKEN_BOARD_DB"
+            --dashboard-db "$DASHBOARD_DB"
+            --schema-dir "$SCHEMA_DIR"
+        )
+        if [ -n "$LEGACY_TIMEZONE" ]; then
+            SCHEMA_UPGRADE_ARGS+=(--timezone "$LEGACY_TIMEZONE")
+        fi
         PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" \
-            -m app.db.schema_upgrade.cli \
-            --token-board-db "$TOKEN_BOARD_DB" --dashboard-db "$DASHBOARD_DB" \
-            --schema-dir "$SCHEMA_DIR" --timezone "$LEGACY_TIMEZONE"
+            -m app.db.schema_upgrade.cli "${SCHEMA_UPGRADE_ARGS[@]}"
         echo -e "${GREEN}✓ 本地数据库已准备${NC}"
     fi
 
     if $HAS_SYSTEMD; then
-        stop_legacy_import_units
         rm -f "$MAINTENANCE_HEALTH"
         write_proxy_service_unit
         write_maintenance_service_unit

@@ -61,7 +61,7 @@ UpstreamClient::forward(const std::string &method,
     ForwardResult result;
     auto t0 = std::chrono::steady_clock::now();
 
-    std::string scheme_host;   // "https://uni-api.cstcloud.cn"
+    std::string scheme_host;   // "https://api.example.com"
     std::string url_path;      // "/v1"
 
     size_t scheme_end = base_url.find("://");
@@ -256,7 +256,7 @@ UpstreamClient::forward(const std::string &method,
     //
     // A non-streaming call additionally qualifies after the response head
     // arrived: it buffers the whole body before answering, so a provider that
-    // dies mid-body (04-C-15) has still handed the client nothing and the same
+    // dies mid-body has still handed the client nothing and the same
     // one-shot retry is safe.  A streaming call keeps the strict
     // response_status == 0 gate because it forwards bytes as they arrive.
     auto is_stale_reused_error = [](bool reused, int response_status,
@@ -312,9 +312,9 @@ UpstreamClient::forward(const std::string &method,
             if (client_connected && successful_status) {
                 client_connected = on_chunk(data, len);
                 // The response is now committed downstream: from here on the
-                // watchdog may read a clean FIN from the client as "gone"
-                // (04-C-16).  A failed write is handled by the existing
-                // cancellation path, so only a successful hand-off counts.
+                // watchdog may read a clean FIN from the client as "gone".
+                // A failed write is handled by the existing cancellation path,
+                // so only a successful hand-off counts.
                 if (client_connected) watch->mark_downstream_started();
             }
             watch->end_chunk(now_ms(), fallback_progress);

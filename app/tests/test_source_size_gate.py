@@ -1,9 +1,7 @@
-"""TB05-F05：源码门禁（scripts/check_source_size.py）必须保持全绿。
+"""源码门禁（scripts/check_source_size.py）必须保持全绿。
 
-审计时该门禁唯一的失败项是 ``app/db/proxy/accounts_write.py`` 的
-``except Exception: pass``（与 03-F-17 同一位置）。门禁是 CTest 用例
-``source_size`` 的实现，这里让 pytest 套件也直接守住它，避免“只在 CI 的另一个
-入口发现红灯”。
+该门禁同时作为 CTest 用例 ``source_size`` 运行；此处在 pytest 套件中直接执行，
+确保 Python 测试入口同样守住源码规模与静默异常检查。
 """
 
 from __future__ import annotations

@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core import sqlite_runtime
 from app.db.migrations import SchemaVersion
@@ -40,6 +41,57 @@ def schema_root(schema_dir: str | Path | None) -> Path:
 
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _valid_zoneinfo_name(candidate: str | None) -> str | None:
+    if not candidate:
+        return None
+    name = candidate.strip()
+    if not name:
+        return None
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return name
+
+
+def default_local_timezone_name() -> str:
+    """Resolve a valid ZoneInfo-loadable IANA timezone name for the host."""
+    tz_env = os.environ.get("TZ", "").strip().lstrip(":")
+    resolved = _valid_zoneinfo_name(tz_env)
+    if resolved is not None:
+        return resolved
+
+    localtime = Path("/etc/localtime")
+    for getter in (
+        lambda: os.readlink(localtime) if localtime.is_symlink() else None,
+        lambda: str(localtime.resolve()) if localtime.exists() else None,
+    ):
+        try:
+            target = getter()
+        except OSError:
+            continue
+        if target and "zoneinfo/" in target:
+            resolved = _valid_zoneinfo_name(target.rsplit("zoneinfo/", 1)[1])
+            if resolved is not None:
+                return resolved
+
+    try:
+        etc_tz_text = Path("/etc/timezone").read_text(encoding="utf-8")
+    except OSError:
+        etc_tz_text = ""
+    for line in etc_tz_text.splitlines():
+        resolved = _valid_zoneinfo_name(line)
+        if resolved is not None:
+            return resolved
+
+    local_key = getattr(datetime.now().astimezone().tzinfo, "key", None)
+    resolved = _valid_zoneinfo_name(local_key if isinstance(local_key, str) else None)
+    if resolved is not None:
+        return resolved
+
+    return "UTC"
 
 
 def checksum(path: Path) -> str:

@@ -25,7 +25,7 @@
 
 - **运行平台**：Linux。默认使用 systemd 用户服务常驻后台进程；无 systemd 环境可设置 `TB_NO_SYSTEMD=1`。
 - **系统依赖**：C++17 编译器（GCC 或 Clang）、CMake >= 3.16、OpenSSL 开发头文件（如 Debian/Ubuntu 下的 `libssl-dev`）、`curl`。
-- **Python 环境**：Python >= 3.10，依赖声明在 `pyproject.toml`。推荐使用虚拟环境安装，运行 `start.sh` 前激活该环境或通过 `TB_PYTHON_BIN` 指定解释器路径：
+- **Python 环境**：Python >= 3.10，依赖声明在 `pyproject.toml`。推荐使用虚拟环境安装；`start.sh` 支持通过 `TB_PYTHON_BIN` 显式指定解释器，未设置时按已激活虚拟环境（`$VIRTUAL_ENV`）→ 仓库目录内的 `.venv/` 或 `venv/` → `PATH` 中的 `python3` 顺序自动检测：
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e .
@@ -161,13 +161,12 @@ cd ..
 PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
   --token-board-db data/token-board.db \
   --dashboard-db data/dashboard.db \
-  --schema-dir schema \
-  --timezone Asia/Shanghai
+  --schema-dir schema
 cd proxy
 ./build/token_proxy --db ../data/token-board.db --port 8800
 ```
 
-`--timezone` 用于历史 V0 数据库时间戳迁移，通过 `start.sh --all` 运行时可用环境变量 `TB_LEGACY_TIMEZONE` 配置。
+历史 V0 数据库时间戳迁移默认使用本机当前时区，可按需通过可选参数 `--timezone <IANA-timezone>`（或运行 `start.sh --all` 时设置环境变量 `TB_LEGACY_TIMEZONE`）覆盖。
 
 命令行参数:
 
@@ -215,7 +214,7 @@ bash scripts/start-proxy.sh --debug      # Ctrl+C 后恢复原服务状态
 bash scripts/status.sh
 ```
 
-检查代理二进制、proxy/maintenance 服务、8800 健康检查、前台仪表盘端口和数据库行数。
+检查代理二进制、proxy/maintenance 后台服务、8800 健康检查、前台仪表盘端口和数据库行数；在 systemd 环境以及 `TB_NO_SYSTEMD=1` / 非 systemd 环境下均可运行。
 
 ### 数据目录
 

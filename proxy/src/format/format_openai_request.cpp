@@ -271,7 +271,7 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
         // Anthropic clients express strength as `thinking.budget_tokens` and
         // never set `effort`; Chat Completions has no budget field, so map the
         // budget back onto the effort tier it stands for instead of dropping
-        // the strength entirely (audit 01-P-02).
+        // the strength entirely.
         body["reasoning_effort"] =
             openai_effort_from_budget(*in.reasoning.budget_tokens);
     else if (in.reasoning.enabled && !in.reasoning.extra.empty() &&
@@ -281,7 +281,7 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
         // `max_completion_tokens` is only understood by OpenAI's own o-series /
         // GPT-5 models; most OpenAI-compatible upstreams accept `max_tokens`
         // only and reject (or ignore) the other spelling.  Pick by the upstream
-        // model this body is addressed to (audit 01-P-08).
+        // model this body is addressed to.
         body[openai_uses_max_completion_tokens(in.model) ? "max_completion_tokens"
                                                         : "max_tokens"] =
             *in.max_tokens;
@@ -332,9 +332,9 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
                 // namespace / web_search / tool_search have no Chat Completions
                 // representation, so the tool cannot be forwarded.  The loss
                 // itself is unavoidable here, but it must not be silent: the
-                // model is about to answer without a tool the request declared
-                // (audit 01-P-06).  Counted and logged like the other
-                // informational conditions in this module.
+                // model is about to answer without a tool the request declared.
+                // Counted and logged like the other informational conditions in
+                // this module.
                 static std::atomic<std::uint64_t> dropped_tools{0};
                 const std::uint64_t occurrence =
                     dropped_tools.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -363,11 +363,11 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
 
     if (!in.system.empty()) {
         std::string sys_text;
-        // Audit 01-P-01: several system blocks folded into one string must stay
-        // separated, otherwise the last sentence of one is glued to the first
-        // of the next ("...end." + "You must" -> "...end.You must").  Blocks
-        // are joined by a blank line; the separator is skipped when nothing has
-        // been written yet or the text already ends in whitespace.
+        // Several system blocks folded into one string must stay separated,
+        // otherwise the last sentence of one is glued to the first of the next
+        // ("...end." + "You must" -> "...end.You must").  Blocks are joined by
+        // a blank line; the separator is skipped when nothing has been written
+        // yet or the text already ends in whitespace.
         for (const auto &b : in.system) {
             if (b.kind != ContentKind::Text) continue;
             if (!sys_text.empty() &&
@@ -441,7 +441,7 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
             // message, so they travel in a user message.  Keep them grouped per
             // tool_call_id instead of merging every call's media into one
             // unattributed message: upstream otherwise cannot tell which call
-            // produced which image (audit 01-P-07).
+            // produced which image.
             std::vector<std::pair<std::string, json>> media_by_id;
             std::string reasoning_text;
             std::vector<std::pair<std::string, std::string>> tr_by_id;
@@ -496,7 +496,7 @@ json OpenAICodec::serialize_request(const ir::ChatRequest &in,
             }
             // One user message per tool_call_id, opening with a text part that
             // names the id: that is the only place a Chat request can carry the
-            // attribution the tool-result message lost (audit 01-P-07).
+            // attribution the tool-result message lost.
             for (const auto &kv : media_by_id) {
                 json content = json::array();
                 content.push_back(

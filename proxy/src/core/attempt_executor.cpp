@@ -35,7 +35,7 @@ std::int64_t remaining_budget_ms(
                deadline - std::chrono::steady_clock::now()).count();
 }
 
-// Persisted attempt reason (04-C-19②): the classification text plus the
+// Persisted attempt reason: the classification text plus the
 // upstream's own words, so request_attempts.error is not one fixed string per
 // status.  The excerpt is bounded here and again by the journal writer.
 std::string attempt_error_text(const UpstreamClient::ForwardResult &result) {
@@ -116,7 +116,7 @@ void AttemptExecutor::complete(
                  candidate.account().extended_usage_limit_cooldown))) {
         // Explicit quota exhaustion: either the usage-limit envelope a plan
         // account opted into, or terminal billing/quota text that holds for
-        // every account kind (04-C-18: Google's monthly spending cap,
+        // every account kind (Google's monthly spending cap,
         // insufficient_quota, "exceeded your current quota").  Prefer the
         // trusted window reset over the fixed fallback and record the
         // evidence; the ordinary 60s rate-limit cycle would just burn one

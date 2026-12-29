@@ -1,4 +1,4 @@
-"""02-F-01：本地注册表与上游 HEAD 的 36 个来源一一对应，kiki / kilo 可解析。
+"""本地注册表与上游参考集的 36 个来源一一对应，kiki / kilo 可解析。
 
 注册计数与集合由 ``test_agent_usage_adapters.test_registry_matches_reference_agent_set``
 守护；本文件只补这两个新增 kind 的**数值**行为（token / 事件数），避免“注册了但
@@ -28,7 +28,7 @@ def _adapter(kind: str):
     adapter = get_adapter(kind)
     if adapter is None:
         raise AssertionError(
-            f"02-F-01: registry 缺少 {kind} 适配器（上游 HEAD 已有该来源）")
+            f"registry 缺少 {kind} 适配器（上游参考集包含该来源）")
     return adapter
 
 

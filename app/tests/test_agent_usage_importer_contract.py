@@ -1,18 +1,18 @@
 """导入器契约：解析缓存、锁失败可观测、stat 指纹含 inode、收据冲突后重算。
 
-对应审计条目：
+覆盖四项导入器行为契约：
 
-* 02-F-08：ALWAYS_SCAN 适配器每轮全量重解析。修复是 opt-in 的解析缓存
+* 解析缓存：ALWAYS_SCAN 适配器支持 opt-in 解析缓存
   （``module.PARSE_CACHE = True`` → ``AdapterSpec.parse_cache``），命中/未命中
   计数与可读日志可观测，且 skipped/读取失败/内容变化的批次不得被缓存复用。
-* 02-F-10：`sqlite_rows` 在锁冲突时静默返回 ``[]``。修复保留适配器可见的返回
-  值（导入不应因外部库失败而中止），但通过
-  ``common.sqlite_read_failure_count()`` 计数 + warning 日志 + 导入器写入
-  ``agent_software_runtime.last_error`` 让失败可见，并且不推进该来源游标。
-* 02-F-16：两阶段 stat 只比较 size + mtime_ns。指纹必须含 inode，日志轮转产生
-  “同名同大小同 mtime_ns”的新文件时必须重新解析。
-* 02-F-11：收据已存在时只补写 duration_ms。同一 event_id 以新的 token 值再次
-  写入时，token 列必须更新且成本必须重算（DB 级结果）。
+* 外部 SQLite 读取失败可观测：``sqlite_rows`` 在锁冲突时对适配器返回 ``[]``
+  （避免因外部库锁冲突中止整轮导入），同时通过
+  ``common.sqlite_read_failure_count()`` 计数、warning 日志与
+  ``agent_software_runtime.last_error`` 暴露失败，并且不推进该来源游标。
+* stat 指纹含 inode：两阶段 stat 校验同时比对 size、mtime_ns 与 inode，确保
+  日志轮转产生“同名同大小同 mtime_ns”的新文件时重新解析。
+* 收据冲突后重算：同一 event_id 以新的 token 值再次写入时，更新 token 列并
+  通过触发器重算成本（DB 级结果）。
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from app.tests.support import AppDatabaseTestCase, sqlite_connection
 
 
 # --------------------------------------------------------------------------
-# 02-F-08: parse cache
+# Opt-in parse cache for ALWAYS_SCAN adapters
 # --------------------------------------------------------------------------
 
 
@@ -77,7 +77,7 @@ class ParseCacheTest(AppDatabaseTestCase):
     def _require_cache(self):
         cache = getattr(importer, "parse_cache", None)
         if cache is None or not hasattr(cache, "stats"):
-            self.fail("02-F-08: importer.parse_cache 不存在，ALWAYS_SCAN 源仍每轮全量重解析")
+            self.fail("importer.parse_cache 不存在，ALWAYS_SCAN 源无法复用解析缓存")
         cache.reset()
         return cache
 
@@ -172,7 +172,7 @@ class ParseCacheTest(AppDatabaseTestCase):
 
 
 # --------------------------------------------------------------------------
-# 02-F-10: failed external SQLite read must be observable
+# Failed external SQLite read must be observable
 # --------------------------------------------------------------------------
 
 
@@ -180,8 +180,8 @@ class SqliteReadFailureVisibilityTest(unittest.TestCase):
     def test_failed_read_is_counted_and_logged(self) -> None:
         counter = getattr(common, "sqlite_read_failure_count", None)
         if counter is None:
-            self.fail("02-F-10: common.sqlite_read_failure_count() 不存在，"
-                      "外部库读取失败仍静默返回 []")
+            self.fail("common.sqlite_read_failure_count() 不存在，"
+                      "外部库读取失败无法被观测")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "chat_threads.db"
             with sqlite_connection(path):
@@ -205,7 +205,7 @@ class MissingSourceIsNotAReadFailureTest(unittest.TestCase):
     def test_missing_database_file_is_not_counted_as_a_failure(self) -> None:
         counter = getattr(common, "sqlite_read_failure_count", None)
         if counter is None:
-            self.fail("02-F-10: common.sqlite_read_failure_count() 不存在")
+            self.fail("common.sqlite_read_failure_count() 不存在")
         before = counter()
         missing = Path("/nonexistent/definitely-absent-agent.db")
         with mock.patch.object(
@@ -221,7 +221,7 @@ class WorkerHealthTest(unittest.TestCase):
     def test_failed_read_marks_the_import_worker_degraded(self) -> None:
         counter = getattr(common, "sqlite_read_failure_count", None)
         if counter is None:
-            self.fail("02-F-10: common.sqlite_read_failure_count() 不存在")
+            self.fail("common.sqlite_read_failure_count() 不存在")
         from app.services import runtime_tasks
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "chat_threads.db"
@@ -255,7 +255,7 @@ class SqliteReadFailureImportTest(AppDatabaseTestCase):
     def test_failed_read_reaches_last_error_and_keeps_the_cursor(self) -> None:
         counter = getattr(common, "sqlite_read_failure_count", None)
         if counter is None:
-            self.fail("02-F-10: common.sqlite_read_failure_count() 不存在")
+            self.fail("common.sqlite_read_failure_count() 不存在")
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "chat_threads.db"
             with sqlite_connection(database_path):
@@ -286,7 +286,7 @@ class SqliteReadFailureImportTest(AppDatabaseTestCase):
 
 
 # --------------------------------------------------------------------------
-# 02-F-16: stat fingerprint includes inode
+# Stat fingerprint includes inode
 # --------------------------------------------------------------------------
 
 
@@ -355,7 +355,7 @@ class StatIdentityUnitTest(unittest.TestCase):
     def _identity(self):
         identity = getattr(common, "stat_identity", None)
         if identity is None:
-            self.fail("02-F-16: common.stat_identity 不存在（指纹仍只有 size+mtime）")
+            self.fail("common.stat_identity 不存在（缺少含 inode 的 stat 指纹）")
         return identity
 
     def test_identity_covers_inode_and_rejects_a_different_file(self) -> None:
@@ -389,12 +389,12 @@ class StatIdentityUnitTest(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
-# 02-F-11: a conflicting receipt updates tokens and reprices
+# Conflicting receipt updates tokens and reprices
 # --------------------------------------------------------------------------
 
 
 class ReceiptRecomputeTest(AppDatabaseTestCase):
-    """02-F-11: a re-import that repairs tokens must re-price the row.
+    """A re-import that repairs tokens must re-price the row.
 
     The permanent receipt blocks a second INSERT, so the repair path itself has
     to rewrite the token columns and reset the row to pending; the V2.12
@@ -465,7 +465,7 @@ class ReceiptRecomputeTest(AppDatabaseTestCase):
         self._insert(database, software_id, 1_000_000, event_id="no-trigger")
         # Without the V2.12 AFTER UPDATE trigger the repaired row is left
         # pending at 0.0: this is why the migration and the routing change are
-        # both required for 02-F-11.
+        # both required for receipt repair re-pricing.
         self.assertEqual(self._row("no-trigger")[:4],
                          (1_000_000, 1_000_000, "pending", 0.0))
 

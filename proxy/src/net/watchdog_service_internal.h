@@ -14,7 +14,7 @@
 /// away.  The loop is event driven — it sleeps on poll() until the earliest
 /// watch deadline, a downstream socket event, or an explicit wake-up — so an
 /// idle long stream costs no wake-ups at all instead of one full O(active)
-/// scan every 5ms (04-C-11).  Deadline accuracy is preserved because the wait
+/// scan every 5ms.  Deadline accuracy is preserved because the wait
 /// is derived from the exact remaining time to the next deadline.
 class ForwardWatchdog {
 public:
@@ -41,7 +41,7 @@ private:
 #ifdef POLLRDHUP
     // A clean FIN is only reported when it is explicitly requested, and on a
     // TCP peer it arrives as POLLIN|POLLRDHUP (0x2001) while POLLHUP stays
-    // clear (04 §附录 A, 99 E-06).
+    // clear.
     static constexpr short kReadHangup = POLLRDHUP;
 #else
     static constexpr short kReadHangup = 0;
@@ -133,9 +133,9 @@ private:
     /// only once the response is committed downstream, where a client that
     /// half-closed and kept reading no longer makes sense; before that (and on
     /// the non-streaming path, which never marks it) only hard errors count,
-    /// because recv()==0 cannot tell a closed peer from shutdown(SHUT_WR)
-    /// (04-C-16).  EOF is terminal either way, so it is latched to keep the
-    /// level-triggered read half from spinning the loop.
+    /// because recv()==0 cannot tell a closed peer from shutdown(SHUT_WR).
+    /// EOF is terminal either way, so it is latched to keep the level-triggered
+    /// read half from spinning the loop.
     static DownstreamVerdict downstream_verdict(
         const std::shared_ptr<ForwardWatch> &watch, short revents) {
         if (revents & (POLLHUP | POLLERR | POLLNVAL)) {
@@ -356,7 +356,7 @@ private:
 /// text, JSON string values with escaped quotes (`\"`), `\n`-separated lines
 /// and even `\uXXXX` escapes.  Matching on this view keeps the quota
 /// classification honest across all of them instead of only on an exact byte
-/// sequence (04-C-18).
+/// sequence.
 inline std::string error_body_text(const std::string &body) {
     std::string out;
     out.reserve(body.size());
@@ -429,7 +429,7 @@ inline std::string error_body_text(const std::string &body) {
 /// upstream wants a raised spending limit, a topped-up balance or an enabled
 /// plan.  Continuing the ordinary 60s rate-limit cycle against such a 429 only
 /// burns one upstream call per minute until the next billing cycle, and the
-/// client never learns why (04-C-18).
+/// client never learns why.
 inline bool is_terminal_quota_error(const std::string &body) {
     if (body.empty()) return false;
     const std::string text = error_body_text(body);

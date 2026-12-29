@@ -55,7 +55,14 @@ def check_scripts() -> None:
 
 def write_fake_python(directory: Path) -> Path:
     marker = directory / "fake-python-called.log"
-    for name in ("python3", "python3.13"):
+    names = sorted(
+        {
+            "python3",
+            f"python{sys.version_info.major}.{sys.version_info.minor}",
+            *(f"python3.{minor}" for minor in range(10, 15)),
+        }
+    )
+    for name in names:
         script = directory / name
         script.write_text(
             "#!/bin/sh\n"

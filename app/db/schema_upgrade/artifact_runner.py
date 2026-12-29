@@ -24,6 +24,7 @@ from .compound import (
 from .engine_core import (
     UpgradeError,
     UpgradeResult,
+    default_local_timezone_name,
     inspect_version,
     latest_version,
     replace,
@@ -34,10 +35,11 @@ from .sqlite_utils import copy_sqlite
 
 
 def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
-                     source_timezone: str = "Asia/Shanghai",
+                     source_timezone: str | None = None,
                      local_token_board_path: Path | None = None,
                      configuration_only: bool = False) -> UpgradeResult:
     """Upgrade one local or downloaded artifact through the plugin runner."""
+    resolved_timezone = (source_timezone or "").strip() or default_local_timezone_name()
     current = inspect_version(path, database_name)
     if current is None:
         apply_sql_migrations(str(path), str(schema_root), database_name)
@@ -111,7 +113,7 @@ def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
                 )
             _apply_shadows(
                 source_paths, shadow_paths, schema_root, transitions, versions,
-                scope, ZoneInfo(source_timezone), metadata,
+                scope, ZoneInfo(resolved_timezone), metadata,
                 target_versions=final_targets)
 
             if database_name == TOKEN_BOARD_DATABASE_NAME:
@@ -134,7 +136,7 @@ def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
                         {database_name: shadow},
                         schema_root, v1_transitions,
                         {database_name: v1_version},
-                        "token-board-artifact", ZoneInfo(source_timezone),
+                        "token-board-artifact", ZoneInfo(resolved_timezone),
                         generation_id=uuid.uuid4().hex)
             elif database_name == DASHBOARD_DATABASE_NAME:
                 # The Token Board shadow is only a companion for dashboard
@@ -159,7 +161,7 @@ def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
                             {TOKEN_BOARD_DATABASE_NAME: proxy_shadow},
                             schema_root, v1_transitions,
                             {TOKEN_BOARD_DATABASE_NAME: proxy_version},
-                            "token-board-artifact", ZoneInfo(source_timezone),
+                            "token-board-artifact", ZoneInfo(resolved_timezone),
                             generation_id=uuid.uuid4().hex)
             # V2 artifacts are the only artifacts accepted by runtime
             # services.  A V0 download first needs the historical V0->V1
@@ -227,7 +229,7 @@ def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
                     {TOKEN_BOARD_DATABASE_NAME: path},
                     {TOKEN_BOARD_DATABASE_NAME: artifact_shadow},
                     schema_root, transitions, versions,
-                    "token-board-artifact", ZoneInfo(source_timezone),
+                    "token-board-artifact", ZoneInfo(resolved_timezone),
                     generation_id=uuid.uuid4().hex)
             else:
                 apply_sql_migrations(
@@ -254,7 +256,7 @@ def upgrade_artifact(path: Path, database_name: str, schema_root: Path,
             if transitions:
                 apply_artifact_pair(
                     proxy_shadow, artifact_shadow, schema_root, transitions,
-                    "dashboard-artifact", source_timezone)
+                    "dashboard-artifact", resolved_timezone)
             else:
                 apply_sql_migrations(
                     str(artifact_shadow), str(schema_root), DASHBOARD_DATABASE_NAME)

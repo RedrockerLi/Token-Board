@@ -25,6 +25,7 @@ from .artifact_runner import upgrade_artifact
 from .engine_core import (
     UpgradeError,
     UpgradeResult,
+    default_local_timezone_name,
     inspect_version,
     latest_version,
     recover_incomplete_manifests,
@@ -403,9 +404,10 @@ def _result(path: Path, database_name: str, previous: SchemaVersion | None,
 
 def ensure_local_databases(proxy_path: str, dashboard_path: str,
                            schema_root: str | Path | None = None,
-                           source_timezone: str = "Asia/Shanghai",
+                           source_timezone: str | None = None,
                            auto_recover: bool = True) -> dict[str, UpgradeResult]:
     """Ensure both local databases are current before services start."""
+    resolved_timezone = (source_timezone or "").strip() or default_local_timezone_name()
     proxy = Path(proxy_path).resolve()
     dashboard = Path(dashboard_path).resolve()
     proxy.parent.mkdir(parents=True, exist_ok=True)
@@ -448,7 +450,7 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
                     raise UpgradeError("V0 database pair has no matching transition route")
                 result = run_transitions(
                     proxy, dashboard, root, proxy_version, dashboard_version,
-                    transitions, source_timezone)
+                    transitions, resolved_timezone)
                 transitioned_proxy = inspect_version(proxy, TOKEN_BOARD_DATABASE_NAME)
                 transitioned_dashboard = inspect_version(dashboard, DASHBOARD_DATABASE_NAME)
                 if (_latest_major(root, TOKEN_BOARD_DATABASE_NAME) >= 2 and
@@ -468,7 +470,7 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
 
             if proxy_version is not None and proxy_version.major == 0:
                 upgrade_artifact(
-                    proxy, TOKEN_BOARD_DATABASE_NAME, root, source_timezone)
+                    proxy, TOKEN_BOARD_DATABASE_NAME, root, resolved_timezone)
 
             dashboard_version = (
                 inspect_version(dashboard, DASHBOARD_DATABASE_NAME)
@@ -476,7 +478,7 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
             )
             if dashboard_version is not None and dashboard_version.major == 0:
                 upgrade_artifact(
-                    dashboard, DASHBOARD_DATABASE_NAME, root, source_timezone,
+                    dashboard, DASHBOARD_DATABASE_NAME, root, resolved_timezone,
                     local_token_board_path=proxy)
 
             if not proxy.exists():
@@ -537,7 +539,7 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
             if transitions:
                 result = run_transitions(
                     proxy, dashboard, root, proxy_version, dashboard_version,
-                    transitions, source_timezone)
+                    transitions, resolved_timezone)
             else:
                 apply_sql_migrations(str(proxy), str(root), TOKEN_BOARD_DATABASE_NAME)
                 apply_sql_migrations(str(dashboard), str(root), DASHBOARD_DATABASE_NAME)
@@ -553,7 +555,7 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
                     # data transforms through the raw SQL engine.
                     upgrade_artifact(
                         snapshot, TOKEN_BOARD_DATABASE_NAME, root,
-                        source_timezone, configuration_only=True)
+                        resolved_timezone, configuration_only=True)
                 elif snapshot_version is not None and snapshot_version.major == 0:
                     rebuild_snapshot(proxy)
 
@@ -580,13 +582,14 @@ def ensure_local_databases(proxy_path: str, dashboard_path: str,
 
 def upgrade_shadow(path: str, database_name: str,
                    schema_root: str | Path | None = None,
-                   source_timezone: str = "Asia/Shanghai",
+                   source_timezone: str | None = None,
                    local_token_board_path: str | None = None,
                    configuration_only: bool = False) -> UpgradeResult:
     """Upgrade a local or downloaded artifact through the checked shadow path."""
     root = resolve_schema_root(schema_root)
+    resolved_timezone = (source_timezone or "").strip() or default_local_timezone_name()
     return upgrade_artifact(
-        Path(path).resolve(), database_name, root, source_timezone,
+        Path(path).resolve(), database_name, root, resolved_timezone,
         Path(local_token_board_path).resolve()
         if local_token_board_path else None,
         configuration_only,
@@ -596,7 +599,7 @@ def upgrade_shadow(path: str, database_name: str,
 def upgrade_downloaded_artifact(path: str, database_name: str,
                                 schema_root: str | Path | None = None, *,
                                 local_token_board_path: str | None = None,
-                                source_timezone: str = "Asia/Shanghai",
+                                source_timezone: str | None = None,
                                 configuration_only: bool = False) -> UpgradeResult:
     """Upgrade a downloaded artifact through the same shadow runner."""
     return upgrade_shadow(

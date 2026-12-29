@@ -20,12 +20,11 @@ client-liveness checks only treat POLLHUP/POLLERR/POLLNVAL as gone.
 
 Non-streaming clean FIN is a KNOWN LIMITATION, not a supported signal.  On TCP
 a peer that close()s cannot be told apart from one that shutdown(SHUT_WR)s and
-keeps reading, and audit 04 §3.7 states that judgement is intentional for
-half-closed clients; treating the FIN as a disconnect would therefore invent
-499s for clients that are still reading.  So a clean FIN is not asserted here
-at all (the proxy keeps waiting and may record a response it could not
-deliver); the clean-FIN contract is covered where it is safely observable —
-the streaming case in the C-16 section of concurrency_regression_test.py.
+keeps reading; treating a pre-response FIN as a disconnect would therefore
+invent 499s for half-closed clients that are still reading.  So a clean FIN is
+not asserted here at all (the proxy keeps waiting and may record a response it
+could not deliver); the clean-FIN contract is covered where it is safely
+observable — the committed-stream case in concurrency_regression_test.py.
 """
 
 from __future__ import annotations

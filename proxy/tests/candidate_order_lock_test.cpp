@@ -1,4 +1,4 @@
-/// 04-C-08 regression: one candidate_order() reads each candidate's ordering
+/// Regression test: one candidate_order() reads each candidate's ordering
 /// cost exactly once, so its lock acquisitions are O(N), not O(N log N).
 ///
 /// The comparator used to call cost_of() (AccountGate::in_flight under a

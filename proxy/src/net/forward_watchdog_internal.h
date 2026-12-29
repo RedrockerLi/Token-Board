@@ -207,7 +207,7 @@ struct ForwardWatch {
     /// nothing can expire any more (deadline disabled, finished, already
     /// expired, or the client is gone).  The watchdog sleeps until the
     /// earliest deadline instead of scanning on a fixed 5ms tick, which is
-    /// what turns an idle long stream into zero wake-ups (04-C-11).
+    /// what turns an idle long stream into zero wake-ups.
     long long next_deadline_ms() {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (!running.load(std::memory_order_acquire) ||

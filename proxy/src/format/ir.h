@@ -130,7 +130,7 @@ struct ConversionContext {
     // True when the upstream verifies the Anthropic thinking-block `signature`
     // it issued.  The reasoning bridge puts an envelope this service owns in
     // that slot, which such an upstream rejects, so the request serializer
-    // strips it first (audit 01-P-17 ⑤).  Callers set it from
+    // strips it first.  Callers set it from
     // `upstream_verifies_anthropic_signatures(base_url)`.
     bool target_verifies_thinking_signature = false;
 };

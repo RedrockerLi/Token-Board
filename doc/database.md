@@ -138,7 +138,7 @@ Dashboard 存档不保留周期费用明细,冻结费用导出后只累加进 `u
 | `name` | 账户名,唯一,可随意改 |
 | `upstream_key` | 上游 API Key |
 | `deleted_at` | 到期删除的临时截止时间；生效后实时 `accounts` 行可物理删除，历史身份由 `account_identities` 保留 |
-| `base_url` | 上游 Base URL,如 `https://uni-api.cstcloud.cn/v1` |
+| `base_url` | 上游 Base URL,如 `https://api.example.com/v1` |
 | `api_format` | `openai` / `openai_responses` / `anthropic` / `google`,上游线格式(读入时也接受 `gemini`) |
 | `is_aggregate` | 是否聚合账户(聚合的模型映射在 `aggregate_entries`) |
 | `endpoint_path` | 自定义上游路径;为空则按 `api_format` 推导(`/chat/completions`、`/responses`、`/v1/messages`、`models/{model}:generateContent`)。Gemini 的覆盖路径可含 `{model}` / `{method}` 占位符 |

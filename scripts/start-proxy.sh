@@ -16,11 +16,12 @@ PROXY_BIN="$SCRIPT_DIR/proxy/build/token_proxy"
 TOKEN_BOARD_DB="$SCRIPT_DIR/data/token-board.db"
 SCHEMA_DIR="${TB_SCHEMA_DIR:-$SCRIPT_DIR/schema}"
 DASHBOARD_DB="$SCRIPT_DIR/data/dashboard.db"
-PROXY_PORT=8800
-PYTHON_BIN="${TB_PYTHON_BIN:-python3}"
+PROXY_PID_FILE="$SCRIPT_DIR/data/token_proxy.pid"
+PROXY_PORT="${TB_PROXY_PORT:-8800}"
 
-SERVICE_NAME="token-proxy"
-SERVICE_FILE="$HOME/.config/systemd/user/${SERVICE_NAME}.service"
+SYSTEMD_USER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+SERVICE_NAME="${TB_SERVICE_NAME:-token-proxy}"
+SERVICE_FILE="${TB_SERVICE_FILE:-$SYSTEMD_USER_DIR/${SERVICE_NAME}.service}"
 DEBUG_SERVICE_WAS_ACTIVE=false
 
 # ── Colors ──
@@ -60,7 +61,7 @@ if [ "${1:-}" = "--verify-binary" ]; then
 fi
 
 # ── Build if needed ──
-if [ ! -f "$PROXY_BIN" ]; then
+if [ "${1:-}" != "--uninstall" ] && [ ! -f "$PROXY_BIN" ]; then
     echo "[INFO] 代理未编译，开始编译..."
     cd "$SCRIPT_DIR/proxy"
     # Production build only: the test suite (and its Python test-interpreter
@@ -81,9 +82,78 @@ fi
 
 # ── Functions ──
 
+select_python() {
+    local candidate
+    if [ -n "${TB_PYTHON_BIN:-}" ]; then
+        candidate="$TB_PYTHON_BIN"
+        if [[ "$candidate" != /* ]] || [ ! -x "$candidate" ] ||
+           ! "$candidate" -c 'import flask, requests' >/dev/null 2>&1; then
+            echo "[ERROR] TB_PYTHON_BIN must be an absolute Python path with flask and requests: $candidate" >&2
+            return 1
+        fi
+        printf '%s\n' "$candidate"
+        return
+    fi
+    for candidate in "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}" \
+                     "$SCRIPT_DIR/.venv/bin/python" \
+                     "$SCRIPT_DIR/venv/bin/python" \
+                     "$(command -v python3 2>/dev/null || true)"; do
+        [ -n "$candidate" ] || continue
+        [ -x "$candidate" ] || continue
+        if [[ "$candidate" != /* ]]; then
+            candidate="$(cd -P "$(dirname "$candidate")" && pwd)/$(basename "$candidate")"
+        fi
+        if "$candidate" -c 'import flask, requests' >/dev/null 2>&1; then
+            printf '%s\n' "$candidate"
+            return
+        fi
+    done
+    echo "[ERROR] no Python interpreter with flask and requests was found" >&2
+    echo "        Create a virtualenv at $SCRIPT_DIR/.venv (e.g. python3 -m venv .venv && .venv/bin/pip install -e .)" >&2
+    echo "        or set TB_PYTHON_BIN=/absolute/path/to/python3 and retry." >&2
+    return 1
+}
+
+process_command() {
+    local pid="$1"
+    if [ -r "/proc/$pid/cmdline" ]; then
+        tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true
+    else
+        ps -p "$pid" -o command= 2>/dev/null || true
+    fi
+}
+
+is_managed_proxy_pid() {
+    local pid="$1" command
+    command="$(process_command "$pid")"
+    [[ "$command" == *"$PROXY_BIN"* ]]
+}
+
+stop_managed_proxy_pid() {
+    local pid="$1"
+    kill "$pid" 2>/dev/null || true
+    for ((i = 1; i <= 15; i++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "[proxy] 进程未在 15 秒内退出，强制停止 (PID: $pid)" >&2
+    kill -9 "$pid" 2>/dev/null || true
+    for ((i = 1; i <= 5; i++)); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    ! kill -0 "$pid" 2>/dev/null
+}
+
 verify_schema() {
+    local python_bin
+    python_bin="$(select_python)" || return 1
     PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" \
-        "$PYTHON_BIN" -c '
+        "$python_bin" -c '
 from app.db.schema_upgrade import verify_current_database
 import sys
 verify_current_database(sys.argv[1], "token-board", sys.argv[2])
@@ -190,18 +260,28 @@ do_debug() {
 
 do_daemon() {
     verify_schema
-    # Kill existing proxy
-    EXISTING=$(pgrep -f "token_proxy" 2>/dev/null || true)
-    if [ -n "$EXISTING" ]; then
-        echo "[INFO] 关闭已有代理 (PID: $EXISTING)..."
-        kill $EXISTING 2>/dev/null || true
-        sleep 1
-        kill -9 $EXISTING 2>/dev/null || true
+    mkdir -p "$(dirname "$PROXY_PID_FILE")"
+    if [ -f "$PROXY_PID_FILE" ]; then
+        local existing_pid
+        existing_pid="$(sed -n '1p' "$PROXY_PID_FILE" 2>/dev/null || true)"
+        if [[ "$existing_pid" =~ ^[0-9]+$ ]] && kill -0 "$existing_pid" 2>/dev/null; then
+            if ! is_managed_proxy_pid "$existing_pid"; then
+                echo "[ERROR] token_proxy.pid 指向非本项目进程，拒绝停止: $existing_pid" >&2
+                return 1
+            fi
+            echo "[INFO] 关闭已有代理 (PID: $existing_pid)..."
+            stop_managed_proxy_pid "$existing_pid" || {
+                echo "[ERROR] 无法停止已有代理进程: $existing_pid" >&2
+                return 1
+            }
+        fi
+        rm -f "$PROXY_PID_FILE"
     fi
 
     echo -e "${CYAN}启动代理 (后台)...${NC}"
-    "$PROXY_BIN" --db "$TOKEN_BOARD_DB" --port "$PROXY_PORT" &
+    "$PROXY_BIN" --db "$TOKEN_BOARD_DB" --host 127.0.0.1 --port "$PROXY_PORT" &
     PROXY_PID=$!
+    printf '%s\n' "$PROXY_PID" > "$PROXY_PID_FILE"
     echo -e "${GREEN}✓ 代理已启动 (PID: $PROXY_PID)${NC}"
     echo "  代理地址: http://localhost:$PROXY_PORT/v1"
     echo "  停止: kill $PROXY_PID"

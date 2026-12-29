@@ -447,11 +447,11 @@ json ResponsesCodec::serialize_request(const ir::ChatRequest &in,
         bool all_text = true;
         for (const auto &b : in.system) {
             if (b.kind != ContentKind::Text) { all_text = false; continue; }
-            // Audit 01-P-01: the Responses target folds the IR system blocks
-            // into one `instructions` string, so they have to stay separated by
-            // a blank line instead of being glued together.  The separator is
-            // skipped while nothing has been written yet or the text already
-            // ends in whitespace.
+            // The Responses target folds IR system blocks into one
+            // `instructions` string, so keep them separated by a blank line
+            // instead of gluing them together.  The separator is skipped while
+            // nothing has been written yet or the text already ends in
+            // whitespace.
             if (!sys_text.empty() &&
                 !std::isspace(static_cast<unsigned char>(sys_text.back())))
                 sys_text += "\n\n";

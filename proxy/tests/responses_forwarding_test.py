@@ -51,9 +51,9 @@ def fabricated_signature_field(body: dict) -> str | None:
 
     The mock stands for an Anthropic-*compatible* gateway, i.e. one that does
     not verify signatures: it accepts our envelope.  Official Anthropic does
-    verify, and 01-P-17 ⑤ strips the carrier for it before the request leaves
-    the proxy — that side is pinned at the unit level
-    (endpoint_policy_test + format_conv_test), so this helper only observes.
+    verify, so the proxy strips the carrier before forwarding to Anthropic's
+    API — that side is pinned at the unit level (endpoint_policy_test +
+    format_conv_test), so this helper only observes.
     """
     for index, block in enumerate(anthropic_blocks(body)):
         for field in ("signature", "data"):
@@ -243,10 +243,10 @@ class FakeResponsesUpstream(BaseHTTPRequestHandler):
             self._send_sse(data.encode())
             return
         if self.path.endswith("/messages"):
-            # 01-P-17 ⑤: this mock is an Anthropic-compatible gateway that does
-            # NOT verify signatures, so the envelope this service mints is
-            # accepted (only official Anthropic gets the stripped form, and
-            # that side is pinned at the unit level).
+            # This mock is an Anthropic-compatible gateway that does NOT verify
+            # signatures, so the envelope this service mints is accepted (only
+            # official Anthropic gets the stripped form, and that side is pinned
+            # at the unit level).
             self.minted_field = fabricated_signature_field(body)
             if body.get("model") == "anthropic-upstream-error":
                 self._send_json({
@@ -639,19 +639,18 @@ def main() -> None:
                                if block.get("type") == "thinking"]
             assert len(replay_thinking) == 1, replay_blocks
             assert replay_thinking[0]["thinking"] == "visible plan", replay_thinking
-            # 01-P-17 ③: the carrier lives in `signature` for a
-            # Responses-origin item, so the field must be present.
+            # The carrier lives in `signature` for a Responses-origin item, so
+            # the field must be present.
             assert replay_thinking[0]["signature"].startswith(
                 "token-board-openai-reasoning-v1:"), replay_thinking
             assert not any(block.get("type") == "redacted_thinking"
                            for block in replay_blocks), replay_blocks
-            # 01-P-17 ③: the replay envelope must actually reach a
-            # non-verifying upstream (it used to be stripped by the old mock).
+            # The replay envelope must reach a non-verifying upstream.
             assert "token-board" in json.dumps(replay_request["body"])
 
-            # 01-P-17 ③: a reasoning item that only carries encrypted_content
-            # is carried by an empty thinking block plus our envelope — never
-            # re-labelled as redacted_thinking with a minted data value.
+            # A reasoning item that only carries encrypted_content is carried by
+            # an empty thinking block plus our envelope — never re-labelled as
+            # redacted_thinking with a minted data value.
             encrypted_only_replay = {
                 "model": "anthropic-reasoning-dropped", "stream": False,
                 "input": [
@@ -688,10 +687,8 @@ def main() -> None:
             assert status == 200, stream_reasoning_result
             assert "after-reasoning" in stream_reasoning_result, \
                 stream_reasoning_result
-            # 01-P-17 ③: an encrypted-only item DOES open a thinking block now —
-            # an empty one whose carrier is our envelope (the old assertion
-            # forbade it because the old contract forbade minting a signature).
-            # Asserting the decoded payload is stronger than "no block at all".
+            # An encrypted-only item opens an empty thinking block whose carrier
+            # is our envelope; assert the decoded payload directly.
             reasoning_signature = re.search(
                 r'"signature":"(token-board-openai-reasoning-v1:[A-Za-z0-9_-]+)"',
                 stream_reasoning_result)
@@ -715,16 +712,10 @@ def main() -> None:
             status, stream_text_result = post_path(
                 proxy_port, "tb-responses", "/v1/messages", reasoning_stream_text)
             assert status == 200, stream_text_result
-            # 01-P-17 ③: with encrypted_content the thinking delta carries no
-            # visible text; the item travels inside our envelope, so the
-            # contract to assert is "the payload is recoverable", which is
-            # stronger than "the summary happened to be visible".
-            # (No `thinking_delta` is required: with encrypted_content the
-            # block carries no visible text, only the carrier below.)
-            # 01-P-17 ③: this case is the *summary-only* shape (its own
-            # upstream block carries the summary text), so the summary is what
-            # the client sees and no envelope is minted for it: a signature
-            # only appears when an encrypted_content carrier exists.
+            # This case is the *summary-only* shape (its own upstream block
+            # carries the summary text), so the summary is what the client sees
+            # and no envelope is minted: a signature only appears when an
+            # encrypted_content carrier exists.
             assert "visible plan" in stream_text_result, stream_text_result
             assert "token-board" not in stream_text_result, stream_text_result
             assert "redacted_thinking" not in stream_text_result, \
@@ -816,10 +807,9 @@ def main() -> None:
             assert len(FakeResponsesUpstream.requests) == before
         finally:
             diagnostics = stop_process(proxy)
-        # 01-P-17 ③: a reasoning item that carries encrypted_content is no
-        # longer a lossy drop — it travels as an empty thinking block plus our
-        # envelope (asserted above on the request bodies).  What must stay true
-        # is that the proxy no longer reports it as a dropped carrier.
+        # A reasoning item that carries encrypted_content travels as an empty
+        # thinking block plus our envelope (asserted above on the request
+        # bodies), so the proxy must not log it as a dropped carrier.
         assert "reasoning item has no text carrier" not in diagnostics, \
             diagnostics[-2000:]
     upstream.shutdown()

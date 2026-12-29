@@ -1,12 +1,12 @@
 """DSH 压缩会话解码与事件身份的回归测试。
 
-覆盖两条审计条目：
+验证两项契约：
 
-* 02-F-03：DSH 的 ``.jsonl.zstd`` 必须由解码库读取，不依赖外部 ``zstd`` CLI；
+* DSH 的 ``.jsonl.zstd`` 必须由解码库读取，不依赖外部 ``zstd`` CLI；
   任何解码库都不可用时必须 ``skipped=True`` + warning（可观测，不静默），
   帧头声明的内容长度与实际解压长度不一致时必须报错而不是导入截断内容。
-* 02-F-15：记录没有 ``seq`` 但消息带 ``id`` 时，event_id 必须与消息在文件中的
-  位置无关（当前实现会退回列表下标）。
+* 记录没有 ``seq`` 但消息带 ``id`` 时，event_id 必须基于消息 id 保持稳定，
+  与消息在文件中的物理位置无关。
 
 压缩帧由测试用 RFC 8878 的 raw block 手工拼出（单段帧），因此用例既不依赖
 外部编码器，也不需要预生成 base64 常量。
@@ -153,7 +153,7 @@ class DshZstdDecodingTest(unittest.TestCase):
 
 
 class DshMessageIdentityTest(unittest.TestCase):
-    """02-F-15: a message id must survive a change of its file position."""
+    """A message id must survive a change of its file position."""
 
     def _event_ids(self, directory: str, records: list[dict]) -> set[str]:
         path = Path(directory) / "session.jsonl"

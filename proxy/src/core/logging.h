@@ -71,7 +71,7 @@ inline void log_timestamp(char *out, std::size_t size) noexcept {
                   static_cast<int>(millis.count()));
 }
 
-/// Archive log file (04-C-19).
+/// Archive log file.
 ///
 /// Every enabled line keeps going to its stdout/stderr stream (service
 /// managers keep their view) and is additionally appended to TB_PROXY_LOG_FILE

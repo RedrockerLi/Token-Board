@@ -629,11 +629,9 @@ int main() {
     plan = quota_cooldown_plan(quota_cand, "", now);
     assert(plan.window.empty() && plan.evidence_resets_at == 0);
 
-    // ── 03-F-14 guard: candidate_exhausted_reset ──────────────────────────
-    // t6 collapsed the two-branch veto test into `resets_at <= now` and
-    // dropped the snapshot-freshness input.  These are semantics-preserving
-    // guards, not red→green tests: the old and the current implementation
-    // agree over 128304 brute-forced inputs.
+    // ── Guard: candidate_exhausted_reset ──────────────────────────────────
+    // Verifies `resets_at <= now` exhaustion semantics across fresh, unknown,
+    // stale, and multi-window snapshots.
     {
         // A reset still ahead of `now` is reported as the recovery deadline.
         UpstreamCandidate future_reset;
@@ -666,7 +664,7 @@ int main() {
         assert(candidate_exhausted_reset(two_windows, now) == now + 5 * hour);
     }
 
-    // ── 03-F-13 guard: window_pressure ────────────────────────────────────
+    // ── Guard: window_pressure ────────────────────────────────────────────
     // The invariant (remaining >= 1) lives in the assert; the bool answers
     // "this window supplies a pressure signal".  These cases pin both halves.
     {
@@ -692,7 +690,7 @@ int main() {
                                 &rejected));
     }
 
-    // ── 04-C-01 guard: the hashed key keeps its scope separator ───────────
+    // ── Guard: hashed affinity key keeps its scope separator ──────────────
     // The digest is fed scope, a 0x1f separator and the session in three
     // incremental chunks; a separator-free implementation would give the same
     // key for ("ab","c") and ("a","bc").

@@ -149,7 +149,7 @@ class AccountDuplicateTest(AppDatabaseTestCase):
                          rejected.get_data(as_text=True))
 
     def test_duplicate_keeps_best_effort_catalog_failure_observable(self) -> None:
-        """03-F-17: 模型目录复制失败仍是 best-effort，但必须留下 warning。"""
+        """模型目录复制失败保持 best-effort，并记录 warning 日志。"""
         source_id = self._create()
         self.db.update_account_models(source_id, ["m-a", "m-b"])
         # Only the model-catalog copy fails: the table is gone, exactly like a

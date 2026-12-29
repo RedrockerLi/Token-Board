@@ -48,8 +48,8 @@ void append_openai_content_part(json &parts, json &tool_calls, bool &has_tools,
 /// Read an Anthropic `thinking.budget_tokens` back as a Chat Completions
 /// `reasoning_effort` tier.  Chat has no budget field, so without this the
 /// strength the client asked for is silently dropped and the upstream reasons
-/// at its own default (audit 01-P-02).  Thresholds are the ones audit 01-P-02
-/// prescribes: >=8192 -> high, >=2048 -> medium, otherwise low.
+/// at its own default.  Tier thresholds: >=8192 -> high, >=2048 -> medium,
+/// otherwise low.
 std::string openai_effort_from_budget(int budget_tokens) {
     if (budget_tokens >= 8192) return "high";
     if (budget_tokens >= 2048) return "medium";
@@ -59,8 +59,8 @@ std::string openai_effort_from_budget(int budget_tokens) {
 /// True when the upstream model only accepts `max_completion_tokens` for the
 /// output ceiling.  OpenAI's own o-series and GPT-5 models reject `max_tokens`,
 /// while almost every OpenAI-compatible upstream (DeepSeek/MiniMax/…) accepts
-/// only `max_tokens` (audit 01-P-08).  A leading vendor prefix (`openai/o1`) is
-/// ignored so routes that carry one still match.
+/// only `max_tokens`.  A leading vendor prefix (`openai/o1`) is ignored so
+/// routes that carry one still match.
 bool openai_uses_max_completion_tokens(const std::string &model) {
     std::string name = model;
     const size_t slash = name.rfind('/');
@@ -109,9 +109,7 @@ void parse_openai_namespace_children(const json &value, ir::Tool &tool) {
 // message from `instructions` plus one `developer` message per turn (mapped to
 // `system` above), so merge them all into a single leading `system` message.
 // Semantically lossless for lenient upstreams too — mirroring cc-switch's
-// `collapse_system_messages_to_head`.  (Moved here from the deleted stale copy
-// in format_openai.cpp so the reason survives next to the live implementation —
-// audit 03-F-06.)
+// `collapse_system_messages_to_head`.
 void collapse_openai_system_messages(json &messages) {
     if (!messages.is_array()) return;
     std::vector<std::string> system;

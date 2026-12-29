@@ -19,9 +19,8 @@ bool anthropic_request_key_consumed(const std::string &key) {
 }
 
 int anthropic_effort_budget(const std::string &effort) {
-    // The budget must grow with the effort tier, so that a weaker tier can
-    // never buy more thinking than a stronger one (audit 01-P-03: `minimal`
-    // used to fall through to 2048, i.e. twice `low`).  1024 is Anthropic's
+    // The budget must grow monotonically with the effort tier so a weaker tier
+    // never allocates more thinking than a stronger one.  1024 is Anthropic's
     // documented floor for `thinking.budget_tokens`, so `minimal` sits on that
     // floor instead of going below it and being rejected.
     if (effort == "minimal") return 1024;

@@ -68,8 +68,7 @@ bool AnthropicCodec::parse_request(const json &in, ir::ChatRequest &out,
     // A tool_result block answers a tool_use from an assistant turn, so it may
     // only appear in a user message.  Rejecting this combination keeps the
     // serializer from relabelling the assistant turn to `user` and moving the
-    // message's own blocks behind the tool result (audit 01-P-05, second half:
-    // the role whitelist from the same finding is not applied).
+    // message's own blocks behind the tool result.
     for (const auto &message : out.messages) {
         if (message.role != "assistant") continue;
         for (const auto &block : message.content) {
@@ -181,8 +180,7 @@ json serialize_anthropic_blocks(const std::vector<ContentBlock> &blocks) {
                 // A signature/data value that came off an Anthropic block is
                 // the upstream vendor's own and is replayed verbatim.  Only a
                 // Responses reasoning item has to be adapted: this service
-                // cannot mint an Anthropic-verifiable signature for it
-                // (audit 01-P-17).
+                // cannot mint an Anthropic-verifiable signature for it.
                 const bool has_vendor_signature =
                     b.extra.contains("signature") || b.extra.contains("data");
                 if (!has_vendor_signature &&
@@ -264,7 +262,7 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
             // Anthropic requires `budget_tokens` whenever thinking is enabled,
             // so forwarding `enabled` without one is a guaranteed 400.  Fill in
             // the medium budget — the same default an unknown effort gets — and
-            // say so (audit 01-P-13).
+            // log the fallback.
             const int fallback = anthropic_effort_budget("medium");
             th["budget_tokens"] = fallback;
             TB_LOG_DEBUG("[Anthropic] thinking enabled without budget_tokens, "
@@ -291,8 +289,7 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
             // A tool that came from Chat/Responses may carry `parameters: null`
             // or a schema without `type:"object"`; Anthropic validates
             // `input_schema` strictly, so apply the same normalization the Chat
-            // target applies instead of forwarding an empty schema (audit
-            // 01-P-09).
+            // target applies instead of forwarding an empty schema.
             j["input_schema"] = fmt::normalize_function_parameters(t.input_schema);
             if (t.extra.contains("cache_control"))
                 j["cache_control"] = t.extra["cache_control"];
@@ -327,8 +324,8 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
                                   item.content.end());
             // Only `content` merges.  Resetting the accumulator's
             // `item_kind`/`extra` here would also wipe the *first* item's own
-            // Message-level fields (the audit's 01-P-11), and the Chat target
-            // keeps them; the merge has no reason to differ.
+            // Message-level fields, and the Chat target keeps them; the merge
+            // has no reason to differ.
         } else {
             normalized_items.push_back(std::move(item));
         }
@@ -338,8 +335,8 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
     // role and no `system` role inside `messages`, so both carry instruction
     // text that belongs to this field — mirroring the Chat target, which maps
     // `developer` to `system`.  A Responses client sends Codex `developer` turns
-    // and `role:"system"` message items; leaving them in `messages` put an
-    // unknown role on the wire (audit 01-P-04).
+    // and `role:"system"` message items; leaving them in `messages` puts an
+    // unknown role on the wire.
     std::vector<ContentBlock> system_blocks = in.system;
     for (const auto &source : source_items) {
         if (source.role != "developer" && source.role != "system") continue;
@@ -351,10 +348,10 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
         std::string folded;
         for (const auto &b : system_blocks) {
             if (b.kind != ContentKind::Text) { all_text = false; break; }
-            // Audit 01-P-01: folded blocks stay separated by a blank line
-            // instead of being glued together ("...end." + "You must" ->
-            // "...end.You must").  The separator is skipped while nothing has
-            // been written yet or the text already ends in whitespace.
+            // Folded system blocks stay separated by a blank line instead of
+            // being glued together ("...end." + "You must" -> "...end.You must").
+            // The separator is skipped while nothing has been written yet or the
+            // text already ends in whitespace.
             if (!folded.empty() &&
                 !std::isspace(static_cast<unsigned char>(folded.back())))
                 folded += "\n\n";
@@ -384,7 +381,7 @@ json AnthropicCodec::serialize_request(const ir::ChatRequest &in,
     body["messages"] = std::move(msgs);
     // A carrier this service wrote into `signature`/`data` is only meaningful
     // between the client and this proxy; an upstream that verifies signatures
-    // would reject it, so strip it before forwarding (audit 01-P-17 ⑤).
+    // would reject it, so strip it before forwarding.
     if (context && context->target_verifies_thinking_signature)
         fmt::strip_reasoning_envelopes(body);
     return body;

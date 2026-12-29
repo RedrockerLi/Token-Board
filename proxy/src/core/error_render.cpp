@@ -100,7 +100,7 @@ json normalize_upstream_error(const FormatCodec *upstream_codec,
     }
     // No codec could normalize the body (opaque text, an unknown envelope, a
     // non-JSON page): the classification text alone would hide the only
-    // actionable part, so the escaped excerpt rides along (04-C-19).
+    // actionable part, so the escaped excerpt rides along.
     std::string message = fwd.error.empty() ? "upstream error" : fwd.error;
     if (!fwd.body.empty()) {
         const std::string excerpt = upstream_text_excerpt(fwd.body);

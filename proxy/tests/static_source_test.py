@@ -1,27 +1,25 @@
 #!/usr/bin/env python3
-"""Static assertions for the proxy dead-code and source-hygiene audit items.
+"""Static source-shape assertions for proxy hygiene, dead code, and warnings.
 
 The C++ suites compile the code, so they cannot see "this field has no reader",
-"this include is redundant" or "this switch has no default:".  Those are
-source-shape facts, and this file pins them together with the two audit rows
-that live in codec warnings:
+"this include is redundant", or "this switch has no default:".  This script
+pins those source-level invariants together with codec warning checks:
 
-  01-P-14  codec.cpp uses std::abort() and must include <cstdlib>
-  01-P-15  stream_pipeline.cpp must not keep a declared-but-unused codec ref
-  01-P-06  a tool the Chat wire cannot represent is dropped *and reported*
-
-  03-F-01  every proxy/src .cpp appears in the production source list
-  03-F-02  every proxy/src header is included by something
-  03-F-03  build outputs stay untracked (the `.gitignore` rule)
-  03-F-04  every adapter module is registered and no KIND collides
-  03-F-11  LiveRequest has no write-only field
-  03-F-12  no type is declared and never used elsewhere
-  03-F-13  window_pressure does not encode its invariant in the return value
-  03-F-14  candidate_exhausted_reset has no redundant local condition
-  03-F-15  usage_window_name enumerates every kind and keeps a fall-through
-  03-F-18  no `#if 0` block anywhere in proxy/src
-  03-F-24  proxy_server.cpp does not include what it never uses
-  03-F-25  router.cpp does not include candidate_selection.h
+  * codec.cpp uses std::abort() and must include <cstdlib>
+  * stream_pipeline.cpp must not keep a declared-but-unused codec ref
+  * a tool the Chat wire cannot represent is dropped *and reported*
+  * every proxy/src .cpp appears in the production source list
+  * every proxy/src header is included by something
+  * build outputs stay untracked (the `.gitignore` rule)
+  * every adapter module is registered and no KIND collides
+  * LiveRequest has no write-only field
+  * no type is declared and never used elsewhere
+  * window_pressure does not encode its invariant in the return value
+  * candidate_exhausted_reset has no redundant local condition
+  * usage_window_name enumerates every kind and keeps a fall-through
+  * no `#if 0` block anywhere in proxy/src
+  * proxy_server.cpp does not include what it never uses
+  * router.cpp does not include candidate_selection.h
 
 Usage:
   static_source_test.py <project_root> <format_conv_test>
@@ -63,7 +61,7 @@ def production_sources(src: Path) -> dict[str, str]:
 
 
 def check_source_hygiene(project: Path, sources: dict[str, str]) -> None:
-    print("--- source hygiene (01-P-14/P-15, 03-F-01/02/03/18) ---")
+    print("--- source hygiene (includes, build list, dead branches) ---")
     codec = sources["format/codec.cpp"]
     check("#include <cstdlib>" in codec,
           "P-14: codec.cpp includes <cstdlib> for std::abort")
@@ -103,7 +101,7 @@ def check_source_hygiene(project: Path, sources: dict[str, str]) -> None:
 
 
 def check_dead_symbols(sources: dict[str, str]) -> None:
-    print("--- dead symbols removed (03-F-11/12/13/14/15/24/25) ---")
+    print("--- dead symbols and unused includes ---")
     blob = "\n".join(sources.values())
 
     started_at = occurrences(blob, "started_at")
@@ -146,12 +144,11 @@ def check_dead_symbols(sources: dict[str, str]) -> None:
                   for name in router_includes),
           "F-25: router.cpp does not include candidate_selection.h")
 
-    # 01-P-11: the group merge in the Anthropic serializer carries `content`
-    # only.  Resetting the accumulator's Message-level fields is what the audit
-    # flagged, and it is not observable on the wire (the merge happens on the
-    # serializer's local vector), so the guard is source-level and cites the
-    # implementation t3 landed (format_anthropic_request.cpp, the
-    # `normalized_items.back()` branch).
+    # The group merge in the Anthropic serializer carries `content` only.
+    # Preserving the first item's Message-level fields is not observable on the
+    # wire (the merge happens on the serializer's local vector), so this guard
+    # inspects the `normalized_items.back()` branch in
+    # format_anthropic_request.cpp directly.
     anthropic_request = sources["format/format_anthropic_request.cpp"]
     merge_start = anthropic_request.find(
         "normalized_items.back().group_id == item.group_id")
@@ -180,7 +177,7 @@ def check_dead_symbols(sources: dict[str, str]) -> None:
 
 
 def check_adapter_registry(project: Path) -> None:
-    print("--- adapter registry (03-F-04) ---")
+    print("--- adapter registry ---")
     package = project / "app" / "services" / "agent_usage"
     registry = read(package / "registry.py")
     imported = set(
@@ -225,7 +222,7 @@ def run_conversion(binary: Path, args: list[str], body: str) -> tuple[int, str, 
 
 
 def check_codec_warnings(binary: Path) -> None:
-    print("--- conversion warnings (01-P-06, 01-P-03) ---")
+    print("--- conversion warnings (dropped tools, unknown effort) ---")
     dropped_request = (
         '{"model":"m","stream":false,"input":['
         '{"type":"message","role":"user","content":'

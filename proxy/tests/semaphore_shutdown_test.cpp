@@ -1,13 +1,12 @@
-/// 04-C-04 / 04-C-05 regression: pool shutdown is idempotent and bounded.
+/// Regression test: pool shutdown is idempotent and bounded.
 ///
-/// C-04: the owner destroys the pool while another thread is inside
-/// shutdown().  Before the fix the destructor saw the flag already set, skipped
-/// its own transition and freed the worker threads under the joining caller
-/// (abort).  After the fix the destructor joins the in-flight transition.
+/// Double shutdown: destroying the pool while another thread is inside
+/// shutdown() joins the in-flight transition instead of freeing worker threads
+/// underneath the joining caller.
 ///
-/// C-05: a request parked in a long upstream read must not pin the drain.  With
-/// a grace budget the shutdown returns within it and reports the abandonment,
-/// instead of waiting for the 86400s backstop.
+/// Bounded drain: a request parked in a long upstream read must not pin the
+/// drain past its grace budget; shutdown returns within the budget and reports
+/// the abandonment instead of waiting for the 86400s backstop.
 #include "httplib.h"
 #include "semaphore_pool.h"
 

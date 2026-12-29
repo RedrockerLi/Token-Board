@@ -197,7 +197,7 @@ void ProxyServer::handle_streaming(
                         request_context->target = upstream;
                         // See the non-streaming path: an envelope this service
                         // wrote must not reach an upstream that verifies the
-                        // signature field (audit 01-P-17 ⑤).
+                        // signature field.
                         request_context->target_verifies_thinking_signature =
                             upstream == ir::ApiFormat::Anthropic &&
                             upstream_verifies_anthropic_signatures(

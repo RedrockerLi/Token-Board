@@ -239,7 +239,7 @@ const char *stop_reason_to_anthropic(ir::StopReason r) {
 const char *stop_reason_to_responses(ir::StopReason r) {
     // A filtered answer is NOT a completed one; the Responses wire reports both
     // Length and ContentFilter as `incomplete` and distinguishes them in
-    // `incomplete_details.reason` (audit 01-P-12).
+    // `incomplete_details.reason`.
     return (r == ir::StopReason::Length || r == ir::StopReason::ContentFilter)
                ? "incomplete"
                : "completed";
@@ -279,7 +279,7 @@ ir::StopReason responses_status_to_stop(const std::string &st,
         // `incomplete` alone does not say why: without the detail object the
         // historical reading (Length) is kept, but an explicit
         // `reason: "content_filter"` must survive as ContentFilter so the value
-        // is reversible (audit 01-P-12).
+        // is reversible.
         const std::string reason = incomplete_details.is_object()
             ? incomplete_details.value("reason", "")
             : std::string();
@@ -437,7 +437,7 @@ constexpr const char *kNestedSchemas[] = {
 /// Fill `"type": "object"` into a nested node that already declares
 /// `properties`, then descend into every subschema keyword.  Only that
 /// unambiguous case is inferred — a node carrying `properties` is an object, so
-/// the missing `type` is exactly what strict upstreams reject (audit 01-P-10).
+/// the missing `type` is what strict upstreams reject.
 /// Nothing is guessed otherwise: a bare `{"description": …}` sub-schema has no
 /// knowable type, and inventing one would reject valid client schemas.
 void normalize_nested_schema(json &node) {
@@ -478,9 +478,9 @@ json normalize_function_parameters(const json &params) {
         if (!out.contains("properties")) out["properties"] = json::object();
     }
     // The top-level fill above is not enough: Responses/OpenAI tools routinely
-    // nest object sub-schemas that omit `"type"`, which is what strict upstreams
-    // reject (audit 01-P-10).  Both targets that call this helper (Chat, and
-    // since 01-P-09 the Anthropic serializer) get the same recursive shape.
+    // nest object sub-schemas that omit `"type"`, which strict upstreams
+    // reject.  Both targets that call this helper (Chat and Anthropic) get the
+    // same recursive normalization.
     normalize_nested_schema(out);
     return out;
 }
@@ -513,16 +513,14 @@ bool parse_sse_frame(const std::string &frame, std::string *event_name,
         } else if (line == "data") {
             // The SSE grammar allows `data` without a colon, meaning an empty
             // data field.  Upstreams send it as a keepalive; treating the line
-            // as "no data at all" dropped that field and with it the frame
-            // (audit 01-P-16).
+            // as "no data at all" drops that field and with it the frame.
             has_data = true;
             if (data && !data->empty()) data->push_back('\n');
         }
         // `id:` and `retry:` are deliberately not propagated.  The conversion
         // path re-synthesizes the event stream, so an upstream's SSE id has no
         // meaning on the client's wire, and the same-format passthrough path
-        // never parses frames — it forwards the raw bytes, ids included
-        // (audit 01-P-16 takes the documented branch for those two fields).
+        // never parses frames — it forwards the raw bytes, ids included.
         // Lines starting with ':' are SSE comments — ignored.
         if (nl == std::string::npos) break;
         start = nl + 1;

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-// ── Upstream error observability (04-C-19) ────────────────────────────────
+// ── Upstream error observability ──────────────────────────────────────────
 // The diagnostic excerpt kept from an upstream error body.  The attempt record
 // and the client-facing "last upstream ..." annotation share this limit so one
 // pathological body can neither bloat the journal nor a response.

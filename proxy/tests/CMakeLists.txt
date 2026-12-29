@@ -169,22 +169,21 @@ target_include_directories(semaphore_pool_test PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_features(semaphore_pool_test PRIVATE cxx_std_17)
 target_link_libraries(semaphore_pool_test PRIVATE Threads::Threads)
 
-# 04-C-04 / 04-C-05: a double shutdown (shutdown() racing the destructor) must
-# join instead of tearing the workers down, and a parked request must not pin
-# the drain past its grace budget.  Separate target: the C-04 case aborts the
-# process when the guard is missing, which must not take the pool suite with it.
-# 04-C-01: a warm affinity bind/resolve must not allocate.  Overriding the
-# global allocator is scoped to this target so no other case is affected.
+# Pool shutdown lifecycle: a double shutdown (shutdown() racing the destructor)
+# must join instead of tearing the workers down, and a parked request must not
+# pin the drain past its grace budget.  Separate target: an unguarded double
+# shutdown aborts the process, which must not take the pool suite with it.
+# Warm session affinity bind/resolve must not allocate.  Overriding the global
+# allocator is scoped to this target so no other case is affected.
 add_executable(session_affinity_alloc_test session_affinity_alloc_test.cpp)
 target_include_directories(session_affinity_alloc_test PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_features(session_affinity_alloc_test PRIVATE cxx_std_17)
 
-# 04-C-08: one candidate_order() must read each candidate's ordering cost once
-# before sorting.  The comparator used to call cost_of() twice per comparison,
-# which measured 128 lock acquisitions in the all-cost fixture below and
-# 192-256 in the w9 fixture for 20 candidates.  The snapshot makes it exactly
-# 2N (gate mutex + ledger rwlock per candidate).  --wrap counts acquisitions
-# while the real pthread functions still run.
+# candidate_order() must read each candidate's ordering cost once before
+# sorting so lock acquisitions are O(N), not O(N log N).  Snapshotting before
+# sorting keeps the count at exactly 2N (gate mutex + ledger rwlock per
+# candidate).  --wrap counts acquisitions while the real pthread functions
+# still run.
 add_executable(candidate_order_lock_test candidate_order_lock_test.cpp)
 target_include_directories(candidate_order_lock_test PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_features(candidate_order_lock_test PRIVATE cxx_std_17)
@@ -194,10 +193,10 @@ target_link_options(candidate_order_lock_test PRIVATE
     -Wl,--wrap=pthread_rwlock_rdlock
 )
 
-# 04-C-11: the watchdog's per-round scan follows the number of active watches,
-# not the number of committed downstream streams, and a zero-watch round never
-# calls expire_if_due().  The counters are production-observable metrics; a
-# deadline far in the future keeps time out of the assertion.
+# Watchdog per-round scan follows the number of active watches, not the number
+# of committed downstream streams, and a zero-watch round never calls
+# expire_if_due().  The counters are production-observable metrics; a deadline
+# far in the future keeps time out of the assertion.
 add_executable(watchdog_scan_test watchdog_scan_test.cpp)
 target_include_directories(watchdog_scan_test PRIVATE
     ${TEST_INCLUDE_DIRS}
@@ -210,10 +209,10 @@ target_link_libraries(watchdog_scan_test PRIVATE
     Threads::Threads
 )
 
-# 04-C-12: the thread_local accounting reservation is a hand-off carrier, so a
-# second adopt on the same thread must trip the proxy_server.h assert.  The
-# abort runs in a child process; the CTest process itself stays healthy and
-# inspects exit 134 plus the assertion text on stderr.
+# The thread_local accounting reservation is a hand-off carrier, so a second
+# adopt on the same thread must trip the proxy_server.h assert.  The abort runs
+# in a child process; the CTest process itself stays healthy and inspects exit
+# 134 plus the assertion text on stderr.
 add_executable(accounting_adopt_test accounting_adopt_test.cpp)
 target_include_directories(accounting_adopt_test PRIVATE
     ${TEST_INCLUDE_DIRS}
@@ -230,9 +229,9 @@ target_link_libraries(accounting_adopt_test PRIVATE
     ${CMAKE_DL_LIBS}
 )
 
-# 04-C-17: PooledLease reports an empty lease as empty and keeps its client
-# across a self-move-assignment.  The header is a fragment included inside
-# namespace tb_transport; this target supplies only the declarations it needs.
+# PooledLease reports an empty lease as empty and keeps its client across a
+# self-move-assignment.  The header is a fragment included inside namespace
+# tb_transport; this target supplies only the declarations it needs.
 add_executable(pooled_lease_test pooled_lease_test.cpp)
 target_include_directories(pooled_lease_test PRIVATE
     ${TEST_INCLUDE_DIRS}
@@ -245,7 +244,7 @@ target_link_libraries(pooled_lease_test PRIVATE
     Threads::Threads
 )
 
-# 04-C-10: releasing one limiter slot must wake one waiter, not the herd.
+# Releasing one origin-limiter slot must wake one waiter, not the herd.
 # The counter is voluntary context switches (getrusage), a structural metric
 # rather than a timing one.
 add_executable(origin_limiter_herd_test origin_limiter_herd_test.cpp)
@@ -381,22 +380,22 @@ add_test(NAME start_scripts_configure COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/start_scripts_configure_test.py
 )
 # The deploy entry point must refuse a binary that carries the test crash
-# marker (05-TB05-F12); the check is driven without starting a proxy.
+# marker; the check is driven without starting a proxy.
 add_test(NAME start_proxy_binary_guard COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/start_proxy_binary_guard_test.py
     ${CMAKE_SOURCE_DIR}/..
     $<TARGET_FILE:token_proxy>
 )
-# Source-shape assertions for the dead-code / hygiene audit rows a compile
-# cannot see (03 proxy items plus 01-P-06/P-14/P-15), and the codec warnings.
+# Source-shape assertions for dead-code / hygiene invariants a compile cannot
+# see (unused includes, orphaned files, adapter registry), plus codec warnings.
 add_test(NAME static_source COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/static_source_test.py
     ${CMAKE_SOURCE_DIR}/..
     $<TARGET_FILE:format_conv_test>
 )
-# Concurrency/robustness rows from audit 04: terminal provider quota (C-18),
-# upstream error visibility (C-19), listen failure (C-07) and clean-FIN
-# detection over TCP plus the transport semantics it depends on (C-16).
+# Concurrency and robustness regressions: terminal provider quota cooldown,
+# upstream error visibility, listen failure exit, and committed-stream clean
+# FIN detection over TCP plus the transport semantics it depends on.
 add_test(NAME concurrency_regression COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/concurrency_regression_test.py
     $<TARGET_FILE:token_proxy>

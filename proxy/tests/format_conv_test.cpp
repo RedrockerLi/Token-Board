@@ -1879,9 +1879,8 @@ static void test_google_stream_events(const CodecRegistry &reg) {
     check(reparsed_tools == 1, "google→google stream keeps the tool call");
 }
 
-// ── Audit 01 (protocol alignment) regression cases ───────────────────────
-// Each case names the audit id it pins and asserts the contract that audit
-// section 6 asks for, so it stays red until the matching fix lands.
+// ── Protocol alignment regression cases ──────────────────────────────────
+// Each case pins one cross-protocol conversion contract.
 
 /// Null-safe string member read: a JSON null (not a missing key) is the easy
 /// way to abort the whole suite through nlohmann's value() type_error.
@@ -1937,9 +1936,9 @@ static int anthropic_budget_for_effort(const CodecRegistry &reg,
     return out["thinking"]["budget_tokens"].get<int>();
 }
 
-// 01-P-01: folding several system blocks into one field must not glue them.
+// Folding several system blocks into one field must not glue them.
 static void test_audit_p01_system_fold_separator(const CodecRegistry &reg) {
-    printf("--- 01-P-01 folded system blocks keep a blank line ---\n");
+    printf("--- folded system blocks keep a blank line ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     const FormatCodec &responses = reg.get(ApiFormat::OpenAIResponses);
@@ -1985,9 +1984,9 @@ static void test_audit_p01_system_fold_separator(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-02: an explicit Anthropic thinking budget must reach an OpenAI target.
+// An explicit Anthropic thinking budget must reach an OpenAI target.
 static void test_audit_p02_budget_to_effort(const CodecRegistry &reg) {
-    printf("--- 01-P-02 Anthropic budget_tokens reaches reasoning_effort ---\n");
+    printf("--- Anthropic budget_tokens reaches reasoning_effort ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     struct Case {
@@ -2013,9 +2012,9 @@ static void test_audit_p02_budget_to_effort(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-03: the thinking budget must grow with the effort tier.
+// The thinking budget must grow monotonically with the effort tier.
 static void test_audit_p03_effort_budget_ladder(const CodecRegistry &reg) {
-    printf("--- 01-P-03 thinking budget grows with effort ---\n");
+    printf("--- thinking budget grows with effort ---\n");
     const int minimal = anthropic_budget_for_effort(reg, "minimal");
     const int low = anthropic_budget_for_effort(reg, "low");
     const int medium = anthropic_budget_for_effort(reg, "medium");
@@ -2030,9 +2029,9 @@ static void test_audit_p03_effort_budget_ladder(const CodecRegistry &reg) {
           "P-03: an unknown tier falls back to the medium budget");
 }
 
-// 01-P-04: `developer` / `system` turns must reach the Anthropic system field.
+// `developer` / `system` turns must reach the Anthropic system field.
 static void test_audit_p04_developer_role_system(const CodecRegistry &reg) {
-    printf("--- 01-P-04 developer/system turns fold into system ---\n");
+    printf("--- developer/system turns fold into system ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const FormatCodec &responses = reg.get(ApiFormat::OpenAIResponses);
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
@@ -2120,8 +2119,8 @@ static void test_anthropic_mid_conversation_system_message(
     }
 }
 
-// 01-P-05 (second half, retained): a tool_result block answers a tool_use from
-// an assistant turn, so it may only appear in a user message.
+// A tool_result block answers a tool_use from an assistant turn, so it may
+// only appear in a user message.
 static void test_anthropic_tool_result_must_be_in_user_message(
     const CodecRegistry &reg) {
     printf("--- tool_result outside a user turn is rejected ---\n");
@@ -2139,9 +2138,9 @@ static void test_anthropic_tool_result_must_be_in_user_message(
           "the rejection names the tool_result rule");
 }
 
-// 01-P-07: media from different tool results must not merge into one message.
+// Media from different tool results must not merge into one message.
 static void test_audit_p07_tool_media_keeps_id(const CodecRegistry &reg) {
-    printf("--- 01-P-07 multimodal tool results keep their tool_call_id ---\n");
+    printf("--- multimodal tool results keep their tool_call_id ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     ir::ChatRequest req;
@@ -2196,9 +2195,9 @@ static void test_audit_p07_tool_media_keeps_id(const CodecRegistry &reg) {
     check(!tool_media_leak, "P-07: role:tool messages stay text-only");
 }
 
-// 01-P-08: the output-ceiling field follows the target upstream model.
+// The output-ceiling field follows the target upstream model.
 static void test_audit_p08_max_tokens_field(const CodecRegistry &reg) {
-    printf("--- 01-P-08 output-token field follows the upstream model ---\n");
+    printf("--- output-token field follows the upstream model ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     struct Case {
@@ -2227,9 +2226,9 @@ static void test_audit_p08_max_tokens_field(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-09: the Anthropic target normalizes the tool schema like OpenAI does.
+// The Anthropic target normalizes the tool schema like OpenAI does.
 static void test_audit_p09_anthropic_input_schema(const CodecRegistry &reg) {
-    printf("--- 01-P-09 Anthropic input_schema is normalized ---\n");
+    printf("--- Anthropic input_schema is normalized ---\n");
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     const char *bodies[] = {
@@ -2259,9 +2258,9 @@ static void test_audit_p09_anthropic_input_schema(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-10: schema normalization recurses into nested objects and array items.
+// Schema normalization recurses into nested objects and array items.
 static void test_audit_p10_recursive_normalize(const CodecRegistry &reg) {
-    printf("--- 01-P-10 nested tool schemas are normalized ---\n");
+    printf("--- nested tool schemas are normalized ---\n");
     const FormatCodec &openai = reg.get(ApiFormat::OpenAI);
     ir::ChatRequest req;
     std::string err;
@@ -2293,9 +2292,9 @@ static void test_audit_p10_recursive_normalize(const CodecRegistry &reg) {
           "P-10: an array item object gains type:object");
 }
 
-// 01-P-12: content filtering must survive the Responses hop.
+// Content filtering must survive the Responses hop.
 static void test_audit_p12_stop_reason_roundtrip(const CodecRegistry &reg) {
-    printf("--- 01-P-12 content_filter survives the Responses hop ---\n");
+    printf("--- content_filter survives the Responses hop ---\n");
     const FormatCodec &responses = reg.get(ApiFormat::OpenAIResponses);
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     {
@@ -2333,9 +2332,9 @@ static void test_audit_p12_stop_reason_roundtrip(const CodecRegistry &reg) {
     }
 }
 
-// 01-P-13: enabled thinking must always carry a budget on the wire.
+// Enabled thinking must always carry a budget on the wire.
 static void test_audit_p13_thinking_budget_fallback(const CodecRegistry &reg) {
-    printf("--- 01-P-13 enabled thinking always carries a budget ---\n");
+    printf("--- enabled thinking always carries a budget ---\n");
     const FormatCodec &anthropic = reg.get(ApiFormat::Anthropic);
     ir::ChatRequest req;
     req.model = "m";
@@ -2360,10 +2359,10 @@ static void test_audit_p13_thinking_budget_fallback(const CodecRegistry &reg) {
           "P-13: the fallback is the medium thinking budget");
 }
 
-// 01-P-17: the reasoning replay envelope carries a whitelisted payload under
-// this service's own prefix, and never invents a vendor signature.
+// The reasoning replay envelope carries a whitelisted payload under this
+// service's own prefix, and never invents a vendor signature.
 static void test_audit_p17_reasoning_envelope(const CodecRegistry & /*reg*/) {
-    printf("--- 01-P-17 reasoning replay envelopes ---\n");
+    printf("--- reasoning replay envelopes ---\n");
     const std::string openai_prefix = "token-board-openai-reasoning-v1:";
     const std::string anthropic_prefix = "token-board-anthropic-thinking-v1:";
 
@@ -2429,11 +2428,11 @@ static void test_audit_p17_reasoning_envelope(const CodecRegistry & /*reg*/) {
     }
 }
 
-// 01-P-16: a `data` line without a colon is an empty data field, and the
-// `id:`/`retry:` fields are deliberately not propagated (t3 took the
-// documented branch: the conversion path rebuilds the event stream).
+// A `data` line without a colon is an empty data field, and the `id:`/`retry:`
+// fields are deliberately not propagated (the conversion path rebuilds the
+// event stream).
 static void test_audit_p16_sse_bare_data_and_id() {
-    printf("--- 01-P-16 bare `data` line and id:/retry: fields ---\n");
+    printf("--- bare `data` line and id:/retry: fields ---\n");
     std::string event_name;
     std::string data;
     const bool bare = fmt::parse_sse_frame("data\n\n", &event_name, &data);
@@ -2458,11 +2457,11 @@ static void test_audit_p16_sse_bare_data_and_id() {
     check(data == "payload", "P-16: id:/retry: leave the data field alone");
 }
 
-// 01-P-17 ⑤: the replay envelope is this service's own carrier, so it must be
-// stripped before a signature-verifying Anthropic upstream sees it — and kept
-// for every other upstream, where it carries cross-vendor replays.
+// The replay envelope is this service's own carrier, so it must be stripped
+// before a signature-verifying Anthropic upstream sees it — and kept for every
+// other upstream, where it carries cross-vendor replays.
 static void test_audit_p17_strip_envelopes(const CodecRegistry &reg) {
-    printf("--- 01-P-17⑤ signature-verifying target strips the carrier ---\n");
+    printf("--- signature-verifying target strips the carrier ---\n");
     const std::string openai_prefix = "token-board-openai-reasoning-v1:";
     const std::string anthropic_prefix = "token-board-anthropic-thinking-v1:";
 

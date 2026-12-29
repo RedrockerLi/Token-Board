@@ -1,12 +1,11 @@
-"""02-F-09: content-stable event identities for rewritten sources.
+"""Content-stable event identities for rewritten usage sources.
 
-Seven adapters used the record's *position* as its identity (CSV row index,
-JSONL line number, JSON array index, ``len(events)`` fallback).  Rewriting or
-reordering a source handed already-imported usage a new ``event_id``; the
-permanent receipt no longer matched and the same usage was counted twice.
+Adapters derive each record's ``event_id`` from its content rather than file
+position (CSV row index, JSONL line number, JSON array index, or
+``len(events)``), so rewriting or reordering a source does not mint duplicate
+receipts or double-count usage.
 
-Each case below is end-to-end through ``import_once`` and asserts the contract
-from the audit:
+Each case below runs end-to-end through ``import_once`` and asserts:
 
 * the same record set in a different physical order keeps every record's
   existing ``event_id`` (a reorder must not hand one record's id to another);
@@ -15,9 +14,8 @@ from the audit:
 * identical records are told apart by an occurrence counter, and a record
   without usage never shifts another id.
 
-The one-time re-key of receipts written under the old positional ids is a
-separate, idempotent migration (w3 t46); these tests deliberately do not
-tolerate duplicates.
+One-time re-keying of legacy positional receipts is covered separately in
+``test_agent_usage_rekey.py``; these tests require zero duplicate imports.
 """
 
 from __future__ import annotations
@@ -35,13 +33,13 @@ from app.tests.support import AppDatabaseTestCase, sqlite_connection
 
 
 class RecordIdentityUnitTest(unittest.TestCase):
-    """The shared ordinal assignment (w7's ``record_identity``)."""
+    """Shared ordinal assignment via ``record_identity``."""
 
     def _module(self):
         try:
             from app.services.agent_usage.adapters import record_identity
         except ImportError:
-            self.fail("02-F-09: adapters.record_identity 不存在")
+            self.fail("adapters.record_identity 不存在")
         return record_identity
 
     @staticmethod

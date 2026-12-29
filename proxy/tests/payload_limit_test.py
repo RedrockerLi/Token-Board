@@ -2,11 +2,9 @@
 """Verify the 32 MiB request-body cap on every HTTP framing.
 
 The cap comes from ``Server::set_payload_max_length`` (proxy/src/main.cpp).
-In the vendored cpp-httplib only the ``Content-Length`` branch of
-``detail::read_content`` compared against it, so ``Transfer-Encoding:
-chunked`` bodies and bodies without any length header were read without a
-bound (audit 04-C-14 / 05-TB05-F01).  These cases pin all three framings plus
-the memory consequence of an unbounded read.
+All three HTTP framings — ``Content-Length``, ``Transfer-Encoding: chunked``,
+and EOF-delimited bodies without a length header — must enforce the cap and
+keep peak RSS bounded.
 """
 
 from __future__ import annotations
@@ -31,8 +29,7 @@ BODY_LIMIT = 32 * MIB
 # Peak-RSS growth allowed per request.  A request may buffer at most
 # BODY_LIMIT of body and a growing std::string can transiently hold the old
 # and the new buffer, so 2x the cap is the honest bound.  An unbounded read
-# instead grows by roughly the body size (04-C-14 measured 11.7 -> 143 MB for
-# a single 128 MiB body), which this threshold separates clearly.
+# instead grows by roughly the full body size, which this threshold catches.
 HWM_GROWTH_LIMIT = 2 * BODY_LIMIT
 
 
@@ -217,8 +214,7 @@ def main() -> None:
             record("content_length_40MiB_413", response.status == 413,
                    response.describe())
 
-            # Chunked over the cap: read in full before the fix (audit
-            # 05-TB05-F01 saw 200 end-to-end with a valid key).
+            # Chunked over the cap: must be rejected with 413.
             response = exchange(
                 proxy_port, request_head(None, chunked=True),
                 chunked_frames(json_body(40 * MIB)), half_close=False)
@@ -249,19 +245,16 @@ def main() -> None:
             record("chunked_32MiB_plus_1_413", response.status == 413,
                    response.describe())
 
-            # No Content-Length and no Transfer-Encoding: EOF-delimited body.
-            # Before the fix the body was read to EOF and the client then got
-            # no response at all (04-C-14 measured response bytes b'').
+            # No Content-Length and no Transfer-Encoding: EOF-delimited body
+            # over the cap must still return 413.
             response = exchange(
                 proxy_port, request_head(None, chunked=False),
                 plain_frames(json_body(40 * MIB)), half_close=True)
             record("no_length_eof_413", response.status == 413,
                    response.describe())
 
-            # Without a half-close the old code kept waiting for EOF (only
-            # the 5 s socket read timeout ended it) while holding the whole
-            # body — 04-C-14 measured b'' plus RSS 11.7 -> 143 MB.  The cap
-            # must answer as soon as it is exceeded, without an EOF.
+            # Without a half-close the server must reject as soon as the cap is
+            # exceeded instead of waiting for EOF or buffering the whole body.
             response = exchange(
                 proxy_port, request_head(None, chunked=False),
                 plain_frames(json_body(40 * MIB)), half_close=False,

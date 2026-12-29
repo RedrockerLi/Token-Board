@@ -1,4 +1,4 @@
-/// 04-C-11 regression: the watchdog's per-round work follows the number of
+/// Regression test: the watchdog's per-round work follows the number of
 /// active watches, not the number of downstream-started ("active stream")
 /// watches, and a round with no watches never reaches expire_if_due().
 ///

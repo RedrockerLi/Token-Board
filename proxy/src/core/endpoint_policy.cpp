@@ -98,7 +98,7 @@ bool google_stream_from_path(const std::string &path) {
 
 bool upstream_verifies_anthropic_signatures(const std::string &base_url) {
     // Host of the URL: skip the scheme, drop any userinfo, the port and the
-    // path, then match Anthropic's own domain (audit 01-P-17 ⑤).
+    // path, then match Anthropic's own domain.
     size_t start = 0;
     const size_t scheme = base_url.find("://");
     if (scheme != std::string::npos) start = scheme + 3;
@@ -199,7 +199,7 @@ void resolve_upstream_path(const EndpointPolicy &policy,
     } else if (format == ir::ApiFormat::OpenAIResponses) {
         // A base URL without a version segment needs one, exactly like the
         // Anthropic and Gemini branches: `https://api.example.com` must become
-        // `/v1/responses`, not `/responses` (audit 01-P-18).
+        // `/v1/responses`, not `/responses`.
         out_path = base_path_has_version(base_path) ? "" : "/v1";
         out_path += policy.kind == EndpointKind::ResponsesCompact
             ? "/responses/compact" : "/responses";
@@ -207,7 +207,7 @@ void resolve_upstream_path(const EndpointPolicy &policy,
         // The path is selected by the target upstream format, not by the
         // client's endpoint policy. This matters for cross-format chat and
         // messages forwarding (e.g. Anthropic client -> OpenAI upstream).
-        // Same version rule as above (audit 01-P-18).
+        // Same version-prefix rule as OpenAIResponses above.
         out_path = base_path_has_version(base_path) ? "/chat/completions"
                                                    : "/v1/chat/completions";
     }

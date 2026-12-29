@@ -538,8 +538,7 @@ bool ResponsesStreamEmitter::emit_completed(const Sink &sink) {
                   {"usage", std::move(usage)},
                   {"error", nullptr}, {"incomplete_details", nullptr}};
     // `incomplete` alone loses why the answer stopped: publish the reason so a
-    // ContentFilter survives the round trip instead of reading back as Length
-    // (audit 01-P-12).
+    // ContentFilter survives the round trip instead of reading back as Length.
     if (const char *incomplete_reason =
             fmt::responses_incomplete_reason(deferred_stop_reason_))
         response["incomplete_details"] = json{{"reason", incomplete_reason}};

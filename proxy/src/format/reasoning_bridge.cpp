@@ -40,7 +40,7 @@ std::string summary_text(const json &item) {
     return text;
 }
 
-/// The fields an envelope may carry back to the upstream (audit 01-P-17 ①).
+/// The fields an envelope may carry back to the upstream.
 /// Upstream-only output fields (`status`, `object`, …) would be replayed as
 /// unknown parameters, so they never enter the carrier.
 json replayable_item(const json &item) {
@@ -120,7 +120,7 @@ json anthropic_block_from_responses_reasoning(const json &item) {
     // ① An item that came back with our Anthropic envelope in
     // `encrypted_content` is a block captured off an Anthropic response: replay
     // it verbatim, vendor signature included, rather than re-wrapping an opaque
-    // ciphertext (audit 01-P-17 ④).
+    // ciphertext.
     json captured;
     const std::string encrypted = item.value("encrypted_content", "");
     if (decode_reasoning_envelope(encrypted, kAnthropicThinkingPrefix, captured) &&
@@ -131,7 +131,7 @@ json anthropic_block_from_responses_reasoning(const json &item) {
     // ② A Responses reasoning item cannot be given a signature Anthropic would
     // verify, so the value written there is an envelope this service owns.  The
     // block keeps the visible summary (possibly empty) and is never converted to
-    // `redacted_thinking` (audit 01-P-17 ③).
+    // `redacted_thinking`.
     const std::string text = summary_text(item);
     if (!encrypted.empty()) {
         return json{{"type", "thinking"},
@@ -158,7 +158,7 @@ json responses_reasoning_from_anthropic_block(const json &block) {
     if (!signed_value.empty())
         // A vendor-signed block cannot be reconstructed from its text alone:
         // keep the whole block in the opaque carrier so replaying it to the same
-        // vendor restores the signature that vendor issued (audit 01-P-17 ④).
+        // vendor restores the signature that vendor issued.
         item["encrypted_content"] =
             encode_reasoning_envelope(block, kAnthropicThinkingPrefix);
     return item;
@@ -175,7 +175,7 @@ void strip_reasoning_envelopes(json &body) {
                 block["signature"].is_string() &&
                 is_reasoning_envelope(block["signature"].get<std::string>())) {
                 // Keep the visible text, drop the carrier the upstream cannot
-                // verify (audit 01-P-17 ⑤).
+                // verify.
                 block.erase("signature");
             } else if (type == "redacted_thinking" && block.contains("data") &&
                        block["data"].is_string() &&

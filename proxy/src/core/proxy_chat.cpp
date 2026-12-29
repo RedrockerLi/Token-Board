@@ -395,7 +395,7 @@ void ProxyServer::handle_chat_request(const httplib::Request &req,
                     request_context.target = upstream;
                     // A Responses reasoning item reaches Anthropic inside an
                     // envelope this service owns; Anthropic's own API verifies
-                    // that field and would reject it (audit 01-P-17 ⑤).
+                    // that field and would reject it.
                     request_context.target_verifies_thinking_signature =
                         upstream == ir::ApiFormat::Anthropic &&
                         upstream_verifies_anthropic_signatures(

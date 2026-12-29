@@ -1,13 +1,10 @@
-"""mcode 写缓存 token 的入账口径（02-F-17 回归锁定）。
+"""mcode 写缓存 token 的入账口径回归测试。
 
-审计报告 02-F-17 断言 `mcode` 从 SQL 取出 `cache_write_tokens` 后整段丢弃。
-当前实现的账本行事件把 `cache_write_tokens` 并入 `input_tokens`
+`mcode` 账本行事件将 SQL 中的 `cache_write_tokens` 并入 `input_tokens`
 （`adapters/mcode.py` 的 `input_tokens = _number(row[3]) + _number(row[7])`），
 `UsageEvent.from_buckets` 再把 input 与 cache-read 相加为 prompt。
 
-现有 ``test_mcode_reads_allowlisted_runtime_usage`` 的夹具同时带 cache-read 与
-cache-write，无法区分两者。本用例把 cache-read 置 0，只让写缓存影响 prompt，
-这样任何一次“写缓存不入账”的退化都会立刻失败。
+本用例将 cache-read 置 0，仅保留 cache-write 以隔离验证写缓存 token 计入 prompt。
 """
 
 from __future__ import annotations

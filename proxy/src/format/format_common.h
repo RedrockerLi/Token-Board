@@ -28,7 +28,7 @@ bool build_tool_context(const std::vector<ir::Tool> &source,
 // kMaxStreamItems), plus the text of the answer being re-emitted in the
 // terminal event, which is as large as the answer the client asked for.  No
 // separate byte cap applies to that buffered text — a fixed cap would fail
-// legitimate long answers rather than stop a leak (audit 03-F-07).
+// legitimate long answers rather than stop a leak.
 inline constexpr size_t kMaxSseFrameBytes = 4 * 1024 * 1024;
 inline constexpr size_t kMaxToolArgumentsBytes = 8 * 1024 * 1024;
 inline constexpr size_t kMaxStreamItems = 256;
@@ -54,13 +54,12 @@ const char *stop_reason_to_responses(ir::StopReason r); // status: completed/inc
 /// status: "max_output_tokens" (Length) or "content_filter" (ContentFilter).
 /// nullptr when the reason's status is `completed`.  Anthropic's `refusal` is
 /// the carrier of ContentFilter, so this is what keeps that value reversible
-/// between the two protocols (audit 01-P-12).
+/// between the two protocols.
 const char *responses_incomplete_reason(ir::StopReason r);
 ir::StopReason openai_finish_reason_to_stop(const std::string &fr);
 ir::StopReason anthropic_stop_reason_to_stop(const std::string &sr);
 /// `incomplete_details` (the whole object, or null) refines `incomplete`:
-/// `reason == "content_filter"` reads back as ContentFilter instead of Length
-/// (audit 01-P-12).
+/// `reason == "content_filter"` reads back as ContentFilter instead of Length.
 ir::StopReason responses_status_to_stop(const std::string &st,
                                         const json &incomplete_details = json());
 

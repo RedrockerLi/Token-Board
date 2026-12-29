@@ -604,7 +604,7 @@ if __name__ == "__main__":
 
 
 class SchemaVersionGuardTest(unittest.TestCase):
-    """TB05-F03: version guards and the runtime V2 precondition.
+    """Version guards and the runtime V2 precondition.
 
     ``migrations._run_locked`` rejects a downgrade, a target newer than the
     known files, and a database newer than the available files.  The suite

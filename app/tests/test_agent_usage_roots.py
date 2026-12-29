@@ -1,7 +1,7 @@
-"""适配器根发现：CLINE_DIR 的 ``<dir>/data`` 派生（02-F-12）与本地重定位变量（02-F-13）。
+"""适配器根发现：CLINE_DIR 的 ``<dir>/data`` 派生与本地重定位环境变量。
 
-02-F-13 是 info 级条目：本仓库比上游多支持 5 个重定位环境变量。这里锁定它们的
-**行为**（设置后 discover 必须命中该目录），以免变量名或优先级被无意改掉。
+本仓库额外支持 5 个重定位环境变量，本测试锁定它们的发现行为与优先级，
+确保设置后 ``discover`` 命中目标目录。
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ class ClineDataRootTest(unittest.TestCase):
 
 
 class RelocationEnvironmentTest(unittest.TestCase):
-    """02-F-13: each local-only relocation variable must still win."""
+    """Each local-only relocation variable must take precedence."""
 
     def test_copilot_session_state_dir(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

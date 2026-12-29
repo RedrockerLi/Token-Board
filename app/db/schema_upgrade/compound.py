@@ -18,6 +18,7 @@ from .engine_core import (
     UpgradeError,
     UpgradeResult,
     backup_files,
+    default_local_timezone_name,
     inspect_version,
     latest_version,
     now,
@@ -468,7 +469,7 @@ def _run_rebuild_pair(proxy: Path, dashboard: Path, schema_root: Path,
 def run(proxy: Path, dashboard: Path, schema_root: Path,
         proxy_version: SchemaVersion, dashboard_version: SchemaVersion,
         transitions: list[tuple[Transition, object]],
-        source_timezone: str = "Asia/Shanghai", apply: bool = True,
+        source_timezone: str | None = None, apply: bool = True,
         manifest_prefix: str | None = None,
         inject_failure: str | None = None,
         recover_on_error: bool = True,
@@ -476,7 +477,8 @@ def run(proxy: Path, dashboard: Path, schema_root: Path,
     """Run selected transition plugins against a local database pair."""
     if not transitions:
         raise UpgradeError("transition runner requires at least one transition")
-    timezone = ZoneInfo(source_timezone)
+    resolved_timezone = (source_timezone or "").strip() or default_local_timezone_name()
+    timezone = ZoneInfo(resolved_timezone)
     try:
         if any(item.strategy == "rebuild-shadow" for item, _module in transitions):
             prefix = manifest_prefix or "auto-v0-to-v1"
@@ -502,12 +504,13 @@ def apply_artifact_pair(proxy_shadow: Path, dashboard_shadow: Path,
                         schema_root: Path,
                         transitions: list[tuple[Transition, object]],
                         scope: str = "dashboard-artifact",
-                        source_timezone: str = "Asia/Shanghai") -> None:
+                        source_timezone: str | None = None) -> None:
     """Apply selected transitions to artifact shadows without publishing proxy."""
     proxy_version = inspect_version(proxy_shadow, TOKEN_BOARD_DATABASE_NAME)
     dashboard_version = inspect_version(dashboard_shadow, DASHBOARD_DATABASE_NAME)
     if proxy_version is None or dashboard_version is None:
         raise UpgradeError("artifact pair must contain versioned databases")
+    resolved_timezone = (source_timezone or "").strip() or default_local_timezone_name()
     _apply_shadows(
         {TOKEN_BOARD_DATABASE_NAME: proxy_shadow,
          DASHBOARD_DATABASE_NAME: dashboard_shadow},
@@ -516,4 +519,4 @@ def apply_artifact_pair(proxy_shadow: Path, dashboard_shadow: Path,
         schema_root, transitions,
         {TOKEN_BOARD_DATABASE_NAME: proxy_version,
          DASHBOARD_DATABASE_NAME: dashboard_version},
-        scope, ZoneInfo(source_timezone), generation_id=uuid.uuid4().hex)
+        scope, ZoneInfo(resolved_timezone), generation_id=uuid.uuid4().hex)

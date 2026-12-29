@@ -12,9 +12,10 @@
 PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
   --token-board-db data/token-board.db \
   --dashboard-db data/dashboard.db \
-  --schema-dir schema \
-  --timezone Asia/Shanghai
+  --schema-dir schema
 ```
+
+`--timezone` 为可选参数，默认使用本机当前时区；迁移历史 V0 数据库时可显式传入 IANA 时区名（如 `UTC` 或 `Asia/Shanghai`）。
 
 只有 `start.sh --all` 把这个命令放在服务重启前。普通 `start.sh`、
 `scripts/start-proxy.sh` 和生成的 systemd unit 都不执行迁移。`app.db.proxy`、Dashboard writer 等运行时访问层只做只读版本校验；

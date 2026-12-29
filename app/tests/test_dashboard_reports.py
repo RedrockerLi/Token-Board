@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import os
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from app import create_app
 
@@ -276,6 +280,42 @@ class DashboardReportsTest(AppDatabaseTestCase):
             self.assertTrue(hasattr(db, method), method)
         self.assertTrue(callable(DashboardDatabase))
         self.assertTrue(hasattr(DashboardDatabase, "load_rows"))
+
+    def test_default_timezone_uses_host_local_and_env_override(self) -> None:
+        from app.routes.dashboard.summary import _default_timezone
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TB_DEFAULT_TIMEZONE", None)
+            expected = datetime.now().astimezone().tzinfo or timezone.utc
+            self.assertEqual(_default_timezone(), expected)
+
+        with patch.dict(os.environ, {"TB_DEFAULT_TIMEZONE": "America/New_York"}):
+            self.assertEqual(_default_timezone(), ZoneInfo("America/New_York"))
+
+        for invalid in ("Invalid/Not_A_Timezone", "/etc/passwd"):
+            with patch.dict(os.environ, {"TB_DEFAULT_TIMEZONE": invalid}):
+                expected = datetime.now().astimezone().tzinfo or timezone.utc
+                self.assertEqual(_default_timezone(), expected)
+
+    def test_default_local_timezone_name_respects_tz_and_is_valid(self) -> None:
+        from app.db.schema_upgrade.engine_core import default_local_timezone_name
+
+        with patch.dict(os.environ, {"TZ": "America/New_York"}):
+            self.assertEqual(default_local_timezone_name(), "America/New_York")
+
+        with patch.dict(os.environ, {"TZ": ":Europe/Berlin"}):
+            self.assertEqual(default_local_timezone_name(), "Europe/Berlin")
+
+        with patch.dict(os.environ, {"TZ": "Invalid/Not_A_Timezone"}):
+            resolved = default_local_timezone_name()
+            self.assertIsInstance(resolved, str)
+            self.assertIsNotNone(ZoneInfo(resolved))
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TZ", None)
+            resolved = default_local_timezone_name()
+            self.assertIsInstance(resolved, str)
+            self.assertIsNotNone(ZoneInfo(resolved))
 
 
 if __name__ == "__main__":

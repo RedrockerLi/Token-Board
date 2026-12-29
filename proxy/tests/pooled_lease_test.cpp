@@ -1,5 +1,4 @@
-/// 04-C-17 regression: PooledLease's empty-lease reporting and self-move
-/// guard.
+/// Regression test: PooledLease's empty-lease reporting and self-move guard.
 ///
 /// connection_pool_internal.h is a fragment: transport_internal.h includes it
 /// inside namespace tb_transport after origin/httplib includes.  This target

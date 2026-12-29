@@ -109,8 +109,8 @@ int main() {
                           path, path_is_full);
     assert(path == "/models/gemini-2.5-pro:generateContent");
 
-    // ── 01-P-18: the OpenAI family gains /v1 when the base URL has no version
-    // segment, exactly like the Anthropic and Gemini targets. ──────────────
+    // ── OpenAI family gains /v1 when the base URL has no version segment,
+    // matching the Anthropic and Gemini targets. ──────────────────────────
     resolve_upstream_path(endpoint_policy(EndpointKind::Chat), "openai",
                           "https://api.example.com", "", "", false, path,
                           path_is_full);
@@ -140,8 +140,8 @@ int main() {
     assert(path == "/chat/completions");
     assert(!path_is_full);
 
-    // ── 01-P-17 ⑤: only Anthropic's own endpoints verify thinking
-    // signatures, so only those need this service's carrier stripped. ─────
+    // ── Only Anthropic's own endpoints verify thinking signatures, so only
+    // those need this service's carrier stripped. ─────────────────────────
     assert(upstream_verifies_anthropic_signatures("https://api.anthropic.com"));
     assert(upstream_verifies_anthropic_signatures(
         "https://api.anthropic.com/v1"));

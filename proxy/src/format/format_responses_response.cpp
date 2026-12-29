@@ -238,8 +238,7 @@ json ResponsesCodec::serialize_response(const ir::ChatResponse &in,
                                                          : json(nullptr);
     out["status"] = fmt::stop_reason_to_responses(in.stop_reason);
     // The status alone cannot carry a filtered answer: `incomplete` needs the
-    // detail object, otherwise the reason degrades to Length on the way back
-    // (audit 01-P-12).
+    // detail object, otherwise the reason degrades to Length on the way back.
     if (const char *incomplete_reason =
             fmt::responses_incomplete_reason(in.stop_reason))
         out["incomplete_details"] = json{{"reason", incomplete_reason}};

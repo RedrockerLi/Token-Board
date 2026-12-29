@@ -1,14 +1,11 @@
 """OMP (Oh My Pi) adapter seam and recorded-sample golden tests.
 
-TB05-F07: ``omp.parse`` / ``omp.discover`` were never called directly — only the
-shared ``pi_common`` reader was covered through other adapters, so a broken
-delegation, KIND label or event prefix would not be noticed.
+Directly exercises ``omp.parse`` and ``omp.discover`` so delegation to
+``pi_common``, the ``KIND`` label, and the event prefix are covered directly.
 
-TB05-F08: every agent fixture in this suite was hand-written from the parser
-author's understanding of the format.  ``fixtures/omp/recorded-samples.json`` is
-a sanitized capture kept in the reference implementation's container shape
-(``provenance`` + ``files`` map), so one golden case now pins the parser against
-real-world record shapes, including fields it does not read.
+``fixtures/omp/recorded-samples.json`` holds a sanitized capture in the
+reference container shape (``provenance`` + ``files`` map), pinning the parser
+against real-world record shapes including unread fields.
 """
 
 from __future__ import annotations

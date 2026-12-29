@@ -28,7 +28,7 @@ struct EndpointPolicy {
     // endpoint does and are pinned by endpoint_policy_test.cpp so a refactor
     // cannot silently change the contract.  The behaviour itself lives at the
     // call sites, which branch on `kind` — nothing reads the fields at request
-    // time (audit 03-F-09).
+    // time.
     bool records_usage;
     HttpMethod http_method = HttpMethod::Post;
     LocalResponseMode local_response_mode = LocalResponseMode::None;
@@ -49,7 +49,7 @@ bool google_stream_from_path(const std::string &path);
 /// True when `base_url` points at Anthropic's own API, which verifies the
 /// thinking-block signatures it issued.  The reasoning bridge writes an envelope
 /// this service owns into that field, so a request going to such an upstream has
-/// to be stripped first (audit 01-P-17 ⑤).  Anthropic-compatible gateways
+/// to be stripped first.  Anthropic-compatible gateways
 /// (Kimi/GLM/MiniMax/…) treat the value as opaque and are not affected, so only
 /// the canonical host is matched.
 bool upstream_verifies_anthropic_signatures(const std::string &base_url);

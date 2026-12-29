@@ -155,7 +155,7 @@ public:
         // insufficient_quota, "exceeded your current quota").  Unlike the
         // usage-limit envelope above, this text is terminal for every account
         // kind: the key must take a long quota cooldown instead of the
-        // ordinary short rate-limit avoid (04-C-18).
+        // ordinary short rate-limit avoid.
         bool usage_limit_terminal = false;
         // The window the usage-limit envelope named ("5h" / "week" / "month";
         // empty when absent): the cooldown prefers that window's trusted reset

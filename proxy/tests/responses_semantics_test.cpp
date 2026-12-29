@@ -164,8 +164,8 @@ int main() {
     json block = fmt::anthropic_block_from_responses_reasoning(reasoning);
     assert(block["type"] == "thinking");
     assert(block["thinking"] == "visible");
-    // 01-P-17 ③: the ciphertext travels in this service's own envelope, so the
-    // block always carries a signature (base64url, no padding) ...
+    // The ciphertext travels in this service's own envelope, so the block
+    // carries a signature (base64url, no padding) ...
     const std::string openai_prefix = "token-board-openai-reasoning-v1:";
     assert(block.contains("signature"));
     assert(block["signature"].get<std::string>().rfind(openai_prefix, 0) == 0);
@@ -183,14 +183,14 @@ int main() {
     assert(restored["type"] == "reasoning");
     assert(restored["summary"].size() == 1);
     assert(restored["summary"][0]["text"] == "visible");
-    // 01-P-17 ③/④: our own envelope decodes back to the item it carried, so a
+    // Our own envelope decodes back to the item it carried, so a
     // Responses -> Anthropic -> Responses hop is lossless for this service.
     assert(restored["type"] == "reasoning");
     assert(restored["encrypted_content"] == "cipher");
     assert(restored.dump().find("redacted_thinking") == std::string::npos);
 
-    // 01-P-17 ④: a *vendor*-signed thinking block is re-wrapped into our own
-    // Anthropic envelope instead of losing the signature.
+    // A *vendor*-signed thinking block is re-wrapped into our own Anthropic
+    // envelope instead of losing the signature.
     const std::string anthropic_prefix = "token-board-anthropic-thinking-v1:";
     json vendor_block{{"type", "thinking"}, {"thinking", "visible"},
                       {"signature", "visible-sig"}};
@@ -217,8 +217,8 @@ int main() {
     // "drop" instead of re-labelling it as redacted_thinking with magic data.
     json encrypted_only{{"type", "reasoning"}, {"id", "rs-enc"},
                         {"encrypted_content", "cipher"}};
-    // 01-P-17 ③: an item with only encrypted_content is carried by an empty
-    // thinking block, never by redacted_thinking.
+    // An item with only encrypted_content is carried by an empty thinking
+    // block, never by redacted_thinking.
     json enc_block = fmt::anthropic_block_from_responses_reasoning(encrypted_only);
     assert(enc_block["type"] == "thinking");
     assert(enc_block["thinking"] == "");
@@ -260,8 +260,8 @@ int main() {
                 ++thinking_blocks;
                 assert(part.value("thinking", "") == "visible");
                 // No verification context here, so the carrier is kept for
-                // cross-vendor replay (01-P-17 ⑤ strips it only for
-                // signature-verifying Anthropic targets).
+                // cross-vendor replay (stripped only for signature-verifying
+                // Anthropic targets).
                 assert(part.contains("signature"));
                 assert(part["signature"].get<std::string>().rfind(
                            openai_prefix, 0) == 0);

@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token-board-db", required=True)
     parser.add_argument("--dashboard-db", required=True)
     parser.add_argument("--schema-dir", required=True)
-    parser.add_argument("--timezone", default="Asia/Shanghai")
+    parser.add_argument("--timezone", default=None)
     args = parser.parse_args(argv)
     try:
         result = ensure_local_databases(

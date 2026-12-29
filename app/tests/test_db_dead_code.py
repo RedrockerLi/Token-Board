@@ -1,10 +1,8 @@
-"""03-F-16/19/20/23: app/db dead-code deletions, asserted behaviourally.
+"""Behavioural assertions for app/db archive, export, and dead-code hygiene.
 
-The audit items are deletions, so these cases assert the *observable* result
-(archive merge rows, export counts and dashboard totals) plus the absence of
-the deleted callables through ``hasattr``.  Source-literal greps are
-deliberately absent: the implementation removed the literals from comments too,
-so a grep would neither prove nor protect the behaviour.
+Asserts the observable results (archive merge rows, export counts, and
+dashboard totals) alongside the absence of removed compatibility helpers via
+``hasattr`` and AST data-flow inspection.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ EXPORT_PATH = PROJECT_ROOT / "app/db/proxy/export.py"
 
 
 class DashboardArchiveBehaviorTest(AppDatabaseTestCase):
-    """03-F-16: the archive merge result is unchanged by deleting ``id<>0``."""
+    """Archive merge rows stay consistent without redundant ``id<>0`` filters."""
 
     def _dashboard(self) -> DashboardDatabase:
         return DashboardDatabase(str(self.dashboard_path),
@@ -67,7 +65,7 @@ class DashboardArchiveBehaviorTest(AppDatabaseTestCase):
 
 
 class ExportBehaviorTest(AppDatabaseTestCase):
-    """03-F-19/20/23: the export output is unchanged by deleting the C block."""
+    """Dashboard export counts and totals stay accurate without legacy stubs."""
 
     def test_export_counts_and_dashboard_totals_are_unchanged(self) -> None:
         with sqlite_connection(self.proxy_path) as conn:
@@ -128,18 +126,17 @@ class ExportBehaviorTest(AppDatabaseTestCase):
 
 class DeadCodeRemovedTest(unittest.TestCase):
     def test_dashboard_writer_has_no_stub_plan_summary(self) -> None:
-        # 03-F-19: the compatibility no-op is gone, not merely unused.
+        # Compatibility no-op stub is absent, not merely unused.
         self.assertFalse(hasattr(DashboardDatabase, "accumulate_plan_summary"))
 
     def test_billing_ledger_has_no_dead_plan_meta_helper(self) -> None:
-        # 03-F-20 collateral cleanup: the helper's only caller was the C block.
+        # Unused plan-key metadata helper is absent.
         self.assertFalse(hasattr(ProxyBillingLedgerMixin,
                                  "_plan_key_billing_meta"))
 
     def test_export_has_no_unused_now_local(self) -> None:
-        # 03-F-23: `now = utc_now()...` was assigned and never read.  This is an
-        # AST data-flow check rather than a grep: a future reader that actually
-        # uses the variable would pass.
+        # AST data-flow check ensuring `now` is never assigned without being
+        # read in export.py.
         tree = ast.parse(EXPORT_PATH.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -155,7 +152,7 @@ class DeadCodeRemovedTest(unittest.TestCase):
                 and isinstance(child.ctx, ast.Load)
                 for child in ast.walk(node))
             self.assertTrue(read,
-                            f"03-F-23: export.py:{assigned} assigns `now` "
+                            f"export.py:{assigned} assigns `now` "
                             "without ever reading it")
 
 

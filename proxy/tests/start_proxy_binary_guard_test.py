@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """The deployment entry point refuses a crash-instrumented binary.
 
-05-TB05-F12: `crash_hook_isolation` proves that the *built* pair is safe
-(production binary without the marker, test binary with it), but the deploy
-path is what actually runs in production.  A hand-rolled build with
-`-DTB_ENABLE_TEST_CRASH`, or a `token_proxy_test` copied over `token_proxy`,
-would put `_exit(86)` into a live proxy with nobody watching.  The start
-script must therefore refuse such a binary before it builds, verifies the
-schema, touches systemd or starts a process.
+`crash_hook_isolation` verifies that the built production binary omits the test
+crash marker, while the deploy path is what actually runs in production.  A
+hand-rolled build with `-DTB_ENABLE_TEST_CRASH`, or a `token_proxy_test` copied
+over `token_proxy`, would put `_exit(86)` into a live proxy.  The start script
+must therefore refuse such a binary before it builds, verifies the schema,
+touches systemd, or starts a process.
 
 The check is driven directly (``--verify-binary <path>``) so this test has no
 side effects:
