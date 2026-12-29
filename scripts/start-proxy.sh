@@ -66,7 +66,8 @@ if [ ! -f "$PROXY_BIN" ]; then
     # Production build only: the test suite (and its Python test-interpreter
     # check) is not needed here, so keep tests out of this configure.
     cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF > /dev/null 2>&1
-    cmake --build build -j$(nproc) > /dev/null 2>&1
+    BUILD_JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+    cmake --build build -j"$BUILD_JOBS" > /dev/null 2>&1
     cd "$SCRIPT_DIR"
     echo "[INFO] 编译完成"
 fi

@@ -2089,7 +2089,7 @@ static void test_anthropic_mid_conversation_system_message(
         "messages":[
             {"role":"user","content":[{"type":"text","text":"hi"}]},
             {"role":"system","content":[
-                {"type":"text","text":"# Environment cwd=/home/redrocker"}]}]})");
+                {"type":"text","text":"# Environment cwd=/workspace"}]}]})");
     err.clear();
     const bool parsed = anthropic.parse_request(body, req, err);
     check(parsed, "mid-conv system: a role:\"system\" message is accepted");

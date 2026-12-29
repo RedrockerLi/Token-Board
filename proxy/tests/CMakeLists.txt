@@ -47,7 +47,7 @@ function(tb_require_python_test_deps)
         "  required modules: flask, requests, jinja2\n"
         "  interpreter says: ${tb_python_deps_error}\n"
         "  fix: re-run cmake with an interpreter that provides them, for example:\n"
-        "    cmake -S proxy -B ${CMAKE_BINARY_DIR} -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python"
+        "    cmake -S proxy -B ${CMAKE_BINARY_DIR} -DPython3_EXECUTABLE=/path/to/python3"
     )
 endfunction()
 

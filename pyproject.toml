@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "token-board"
+version = "0.1.0"
+description = "High-performance AI API proxy and token usage visualization dashboard"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "flask>=3.0",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+zstd = [
+    "zstandard>=0.22; python_version < '3.14'",
+]
+dev = [
+    "pytest>=8.0",
+    "zstandard>=0.22; python_version < '3.14'",
+]
+
+[tool.setuptools]
+py-modules = ["server", "maintenance"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+exclude = ["app.tests*"]

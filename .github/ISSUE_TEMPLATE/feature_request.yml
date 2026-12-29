@@ -1,0 +1,43 @@
+name: 功能建议
+description: 提出新功能想法或现有能力的改进建议
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: 目标组件
+      options:
+        - C++ 代理 (proxy)
+        - Python 仪表盘 / API (app)
+        - 前端界面 (static / templates)
+        - 数据库与计费 (schema / billing)
+        - 智能体用量导入 (agent_usage)
+        - WebDAV 同步 (sync)
+        - 构建 / 运维脚本
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题与使用场景
+      description: 描述你当前遇到的痛点或希望支持的场景。
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望方案
+      description: 描述你期望的交互方式、配置项、API 或行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 相关参考链接、截图或替代方案（可选）。
+    validations:
+      required: false

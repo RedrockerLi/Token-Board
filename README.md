@@ -14,22 +14,34 @@
 
 技术细节(架构、数据库、计费、格式转换、代理内部、同步协议、API 参考、开发)见 [doc/](doc/) 目录下的专题文档。
 
+## 环境要求与安装
+
+- **运行平台**：Linux。默认使用 systemd 用户服务常驻后台进程；无 systemd 环境可设置 `TB_NO_SYSTEMD=1`。
+- **系统依赖**：C++17 编译器（GCC 或 Clang）、CMake >= 3.16、OpenSSL 开发头文件（如 Debian/Ubuntu 下的 `libssl-dev`）、`curl`。
+- **Python 环境**：Python >= 3.10，依赖声明在 `pyproject.toml`。推荐使用虚拟环境安装，运行 `start.sh` 前激活该环境或通过 `TB_PYTHON_BIN` 指定解释器路径：
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e .
+# Python < 3.14 环境下导入 Codex 的 .jsonl.zst 归档时，安装可选依赖：
+.venv/bin/pip install -e ".[zstd]"
+```
+
+- **前端资源**：图表库 ECharts 5.5.0 与 echarts-gl 2.0.8 从 jsDelivr CDN 加载并启用 SRI 完整性校验，查看图表需要可访问 jsDelivr。
+
 ## 快速开始
 
 ```bash
-# 快速启动前台仪表盘（不迁移数据库、不重启后台服务）
-bash start.sh
-
-# 系统升级：编译代理、按需升级数据库、重启 proxy/maintenance 后启动仪表盘
+# 首次安装或系统升级：编译代理、初始化/升级数据库、安装并重启 token-proxy 与 token-maintenance 后打开仪表盘
 bash start.sh --all
 
-# 不自动打开浏览器
+# 日常启动前台仪表盘（不迁移数据库、不重启后台服务）
+bash start.sh
+
+# 启动前台仪表盘且不自动打开浏览器
 bash start.sh --no-browser
 ```
 
-浏览器会打开前台仪表盘，通过左侧导航栏切换功能页面。仪表盘固定监听 **5000**，代理监听 **8800**。仪表盘不会开机自启；需要查看页面时运行 `bash start.sh`，按 Ctrl+C 关闭。`token-proxy` 与 `token-maintenance` 由 systemd 用户服务常驻。
-
-> 旧的 `token-dashboard` 服务已单独禁用并移除。非 systemd 环境时，仪表盘以前台方式运行。
+浏览器会打开前台仪表盘，通过左侧导航栏切换功能页面。仪表盘固定监听 **5000**，代理监听 **8800**。仪表盘仅在前台按需运行（按 Ctrl+C 关闭）；`token-proxy` 与 `token-maintenance` 在 systemd 环境下作为用户服务常驻。非 systemd 环境（或设置 `TB_NO_SYSTEMD=1`）时，后台进程与仪表盘均以前台会话方式运行。
 
 ## 配置 AI 工具
 
@@ -104,7 +116,7 @@ export OPENAI_API_KEY=<本地密钥>
 | 上游账户聚合 | 聚合账户的模型映射与回退顺序 |
 | 本地密钥 | 生成 / 复制 / 编辑 / 删除密钥,密钥列表打码显示 |
 | 模型定价 | 单价与峰谷时段编辑器（通用设置） |
-| 请求日志 | 简单分页请求明细(不提供筛选) |
+| 请求日志 | 分页请求明细，支持按账户、模型与状态筛选 |
 | 性能监控 | 当前并发、RPM、成功率、平均延迟、P50/P95/P99、输出速度分布(P50/P95/P99)、每分钟请求数、各上游成功率、各模型延迟与 TTFT/速度采样,15 秒自动刷新 |
 | 设置 | 代理超时配置(按客户端线格式分组)与 WebDAV 同步设置（通用设置） |
 | 智能体管理 | 独立维护订阅与软件来源;支持注册表中的本地 agent 用量导入,一个订阅同一时点只绑定一个 Agent,绑定关系可解绑或改绑 |
@@ -137,7 +149,7 @@ export OPENAI_API_KEY=<本地密钥>
 ```bash
 cd proxy
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
+cmake --build build -j
 cd ..
 PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
   --token-board-db data/token-board.db \
@@ -147,6 +159,8 @@ PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
 cd proxy
 ./build/token_proxy --db ../data/token-board.db --port 8800
 ```
+
+`--timezone` 用于历史 V0 数据库时间戳迁移，通过 `start.sh --all` 运行时可用环境变量 `TB_LEGACY_TIMEZONE` 配置。
 
 命令行参数:
 
@@ -225,7 +239,6 @@ bash scripts/status.sh
 
 ## 文档索引
 
-**文档由AI自动编写，无人工核查，请批判性阅读**
 | 文档 | 内容 |
 |------|------|
 | [doc/architecture.md](doc/architecture.md) | 总体架构、目录结构、数据流、设计决策 |

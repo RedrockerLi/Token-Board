@@ -102,7 +102,7 @@ before starting C++”，最终 `start.sh --all` 报告
 
 ```bash
 PYTHONPATH=. python3 proxy/tests/schema_version_test.py schema .
-cmake --build proxy/build -j$(nproc)
+cmake --build proxy/build -j
 ctest --test-dir proxy/build -R '^schema_version$' --output-on-failure
 ```
 

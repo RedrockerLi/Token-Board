@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libssl-dev build-essential curl
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run static and contract gates
+        run: |
+          python scripts/check_source_size.py .
+          python scripts/check_refactor_boundaries.py .
+          python scripts/check_python_env.py . --only guard
+          python scripts/check_readonly_pytest_tree.py .
+          python scripts/check_ctest_readonly_recovery.py
+          python scripts/check_maintenance_socket_path.py .
+
+      - name: Build C++ proxy and tests
+        run: |
+          cmake -S proxy -B proxy/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DTB_MARCH_NATIVE=OFF \
+            -DPython3_EXECUTABLE="$(which python)"
+          cmake --build proxy/build -j"$(nproc)"
+
+      - name: Check CTest registration and run CTest suite
+        run: |
+          python scripts/check_ctest_registration.py --build-dir proxy/build --source-root .
+          ctest --test-dir proxy/build -LE "performance|soak" --output-on-failure
+
+      - name: Run SQLite leak audit
+        run: python scripts/check_sqlite_leaks.py .
+
+      - name: Run production start-script configure test
+        run: python proxy/tests/start_scripts_configure_test.py

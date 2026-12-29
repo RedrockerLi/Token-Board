@@ -59,7 +59,10 @@ def resolve_token(host: str, data_dir: Path) -> str | None:
             return existing
     token_file.parent.mkdir(parents=True, exist_ok=True)
     token = secrets.token_urlsafe(24)
-    token_file.write_text(token)
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(token)
+    os.chmod(token_file, 0o600)
     return token
 
 

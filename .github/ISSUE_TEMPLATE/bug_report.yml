@@ -1,0 +1,74 @@
+name: 缺陷报告
+description: 报告 Token Board 中的程序错误或异常行为
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请注意：
+        - **安全漏洞**请通过 [GitHub Security Advisories](https://github.com/RedrockerLi/Token-Board/security/advisories/new) 私密报告，勿在此公开。
+        - **敏感信息脱敏**：粘贴配置或日志前，请务必移除上游 API Key、本地密钥、WebDAV 密码及 `data/dashboard_token.txt` 中的口令。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: 受影响组件
+      options:
+        - C++ 代理 (proxy)
+        - Python 仪表盘 / API (app)
+        - 前端界面 (static / templates)
+        - 数据库迁移 (schema / schema_upgrade)
+        - 智能体用量导入 (agent_usage)
+        - WebDAV 同步 (sync)
+        - 启动脚本 / 构建 / CI
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 填写操作系统、版本及构建工具信息。
+      placeholder: |
+        - OS: (例如 Ubuntu 24.04)
+        - Python: (例如 3.12.3)
+        - CMake: (例如 3.28.3)
+        - 编译器: (例如 GCC 13.2 / Clang 18)
+        - Token Board commit / 版本:
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 列出可以稳定触发该问题的最小操作步骤。
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 期望行为与实际结果
+      description: 说明预期结果以及实际观察到的现象或错误码。
+      placeholder: |
+        - 期望行为：
+        - 实际结果：
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志与诊断输出
+      description: |
+        可附上 `data/dashboard.log`、`data/maintenance.log`、`journalctl --user -u token-proxy` 或 `bash start.sh --debug` 的关键片段。
+        ⚠️ **脱敏提醒**：提交前请务必清除所有 API Key、WebDAV 密码和 `dashboard_token.txt` 内容。
+      render: text
+    validations:
+      required: false

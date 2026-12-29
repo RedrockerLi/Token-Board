@@ -22,3 +22,20 @@ build/
 
 # reference
 ref
+
+# Python virtual environments & packaging
+.venv/
+venv/
+*.egg-info/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# OS & AI tool artifacts
+.DS_Store
+.agents/
+.agent-teams/
+.claude/
+.codex/

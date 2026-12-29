@@ -9,8 +9,8 @@
 ```bash
 cd proxy
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python
-cmake --build build -j$(nproc)
+  -DPython3_EXECUTABLE=<path/to/python>
+cmake --build build -j
 cd ..
 PYTHONPATH=. python3 -m app.db.schema_upgrade.cli \
   --token-board-db data/token-board.db \
@@ -21,13 +21,13 @@ cd proxy
 ./build/token_proxy --db ../data/token-board.db --port 8800
 ```
 
-`-DPython3_EXECUTABLE` 指定测试用的解释器（`BUILD_TESTING` 默认开启）。解析规则、`PY` 兜底与 configure 期依赖校验见「Python 解释器与测试环境」；只构建生产二进制时可用 `-DBUILD_TESTING=OFF` 跳过测试解释器的解析与校验。
+`-DPython3_EXECUTABLE` 指定测试用的解释器（`BUILD_TESTING` 默认开启），例如项目虚拟环境的 `.venv/bin/python`（通过 `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"` 创建）。解析规则、`PY` 兜底与 configure 期依赖校验见「Python 解释器与测试环境」；只构建生产二进制时可用 `-DBUILD_TESTING=OFF` 跳过测试解释器的解析与校验。
 
 数据库升级只在 `bash start.sh --all` 中执行。代理的手动启动和
 `token-maintenance` 都只做 current schema 验证；`--schema-dir` 仅为旧启动命令
 保留，C++ 不读取 SQL、不创建数据库、不执行升级，直接启动旧数据库会快速失败。
 
-Release 构建额外加 `-O3 -march=native -flto`。构建产物是 `token_proxy`(完整代理)和 18 个测试可执行文件；`BUILD_TESTING=OFF` 时只构建 `token_proxy`。`format_conv_test` 是其中一个 codec 自测(见下)。
+Release 构建默认开启 `-O3 -march=native -flto`；构建可移植二进制或 CI 产物时可传入 `-DTB_MARCH_NATIVE=OFF` 关闭 `-march=native`。构建产物是 `token_proxy`(完整代理)和 18 个测试可执行文件；`BUILD_TESTING=OFF` 时只构建 `token_proxy`。`format_conv_test` 是其中一个 codec 自测(见下)。
 
 ## codec 自测
 
@@ -74,21 +74,24 @@ python3 scripts/mock_upstream.py --port 9100
 
 ### 解析到缺依赖解释器的原因
 
-未显式指定时，`find_package(Python3 COMPONENTS Interpreter REQUIRED)` 按 CMake 的搜索顺序挑一个 `python3`：PATH 上的系统解释器、`uv` 安装的解释器、激活的 venv（其 `bin` 在 PATH 最前）都是候选，而 conda base 不在 PATH 上。本机 PATH 上的 `python3` 是 `/usr/bin/python3`（3.13.5，缺 `flask`/`jinja2`），`~/.local/bin/python3.13` 是 uv 装的 3.13.15（`flask`/`requests`/`jinja2` 都缺）；没有激活 venv 时直接 configure 会选中后者，导入自检随即失败。带依赖的是 `/home/redrocker/miniconda3/bin/python`（conda base，3.13.11）。
+未显式指定时，`find_package(Python3 COMPONENTS Interpreter REQUIRED)` 按 CMake 的搜索顺序挑一个 `python3`：已激活的虚拟环境（其 `bin` 在 PATH 最前）、PATH 上的系统解释器或用户目录中的版本化解释器都是候选，而未激活的虚拟环境或未加入 PATH 的 conda 环境不会被自动选中。系统自带或未安装项目依赖的 Python 缺少 `flask`、`requests` 等模块，直接 configure 会在导入自检阶段失败。
 
 解析结果缓存在构建树的 `Python3_EXECUTABLE` 里：已有缓存的构建树继续用缓存值，新建构建目录（或清掉缓存）才会重新解析。因此同一个仓库里可能同时存在能跑和不能跑的构建树，取决于它是用哪个 PATH、哪个解释器 configure 出来的。
 
 ### 显式指定解释器
 
+先创建包含开发依赖的虚拟环境（或准备任意已安装 `flask`、`requests`、`jinja2` 的解释器）：
+
 ```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 cmake -S proxy -B proxy/build \
-  -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python
+  -DPython3_EXECUTABLE="$(pwd)/.venv/bin/python"
 ```
 
-`/home/redrocker/miniconda3/bin/python` 可以换成任意带 `flask`、`requests`、`jinja2` 的解释器。需要复用时先存进变量：
+需要复用其他解释器路径时可先存进变量：
 
 ```bash
-PY=/home/redrocker/miniconda3/bin/python
+PY=<path/to/python>
 cmake -S proxy -B proxy/build -DPython3_EXECUTABLE="$PY"
 ```
 
@@ -99,7 +102,7 @@ cmake -S proxy -B proxy/build -DPython3_EXECUTABLE="$PY"
 `proxy/tests/CMakeLists.txt` 的 `tb_prepare_python3_for_tests()` 在 `find_package` 之前读取环境变量 `PY`，把它作为 `Python3_EXECUTABLE` 的默认 cache 值：
 
 ```bash
-export PY=/home/redrocker/miniconda3/bin/python
+export PY="$(pwd)/.venv/bin/python"
 cmake -S proxy -B proxy/build
 ```
 
@@ -113,7 +116,7 @@ cmake -S proxy -B proxy/build
 CMake Error at tests/CMakeLists.txt:43 (message):
   The Python interpreter used by the test suite is missing dependencies.
 
-    interpreter:      /home/redrocker/.local/bin/python3.13
+    interpreter:      /usr/bin/python3
     missing module:   flask
     required modules: flask, requests, jinja2
     interpreter says: Traceback (most recent call last):
@@ -121,10 +124,10 @@ CMake Error at tests/CMakeLists.txt:43 (message):
     ModuleNotFoundError: No module named 'flask'
 
     fix: re-run cmake with an interpreter that provides them, for example:
-      cmake -S proxy -B /home/redrocker/File/Token-Board/proxy/build -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python
+      cmake -S proxy -B <build-dir> -DPython3_EXECUTABLE=<path/to/python>
 ```
 
-含义是这次 configure 选中的解释器没有测试依赖，不是测试失败：按 `fix` 行对同一个构建目录重跑 configure 即可。无论解释器来自 `-D`、`PY` 还是 `find_package` 搜索，都走这项校验；`-DBUILD_TESTING=OFF` 的构建不解析测试解释器，也不做这项校验。
+该报错表示本次 configure 选中的解释器缺少测试依赖；按 `fix` 行对同一个构建目录重跑 configure 即可。无论解释器来自 `-D`、`PY` 还是 `find_package` 搜索，都走这项校验；`-DBUILD_TESTING=OFF` 的构建不解析测试解释器，也不做这项校验。
 
 ### python_env 用例
 
@@ -143,7 +146,7 @@ ctest --test-dir proxy/build -R '^python_env$' --output-on-failure
 `ctest` 的测试清单和测试属性都是 configure 产物：CMake 只在该步骤把 `add_test()` 与 `TIMEOUT` 写进构建树的 `CTestTestfile.cmake`。因此改动任意 `tests/CMakeLists.txt`（增删 `add_test`、改 `foreach` 的迭代列表）后必须重新 configure，否则构建树继续注册旧清单、静默少跑或多跑用例：
 
 ```bash
-cmake -S proxy -B proxy/build -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python
+cmake -S proxy -B proxy/build -DPython3_EXECUTABLE=<path/to/python>
 ```
 
 门禁用例 `ctest_registration_fresh` 由 `scripts/check_ctest_registration.py` 实现，对**同一构建树**做两项检查：
@@ -154,7 +157,7 @@ cmake -S proxy -B proxy/build -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bi
 脚本的 `--build-dir` 由 CTest 传入 `CMAKE_BINARY_DIR`，所以任一构建目录（如 `proxy/build/<task>`）都校验自己的注册清单。手工等价命令：
 
 ```bash
-/home/redrocker/miniconda3/bin/python scripts/check_ctest_registration.py --build-dir proxy/build --source-root .
+.venv/bin/python scripts/check_ctest_registration.py --build-dir proxy/build --source-root .
 ctest --test-dir proxy/build -R '^ctest_registration_fresh$' --output-on-failure
 ```
 
@@ -170,33 +173,46 @@ ctest --test-dir proxy/build -N
 
 ### 解释器缺依赖时的唯一恢复路径
 
-解释器缺依赖时 configure 直接 `FATAL_ERROR`（报错格式见上节「configure 期依赖校验」）。这里没有自动兜底：不会在检测失败后自动改用 conda base 或其它解释器——兜底会把"环境不对"变成静默行为，而测试依赖是否齐全只有调用方知道。**唯一恢复路径**是给 configure 一个带依赖的解释器：
+解释器缺依赖时 configure 直接 `FATAL_ERROR`（报错格式见上节「configure 期依赖校验」）。configure 不会自动改用其他解释器做静默兜底，确保环境问题在配置阶段显式暴露。**唯一恢复路径**是给 configure 一个带依赖的解释器：
 
 ```bash
 # 新建构建目录时显式指定
 cmake -S proxy -B proxy/build -DBUILD_TESTING=ON \
-      -DPython3_EXECUTABLE=/home/redrocker/miniconda3/bin/python
+      -DPython3_EXECUTABLE="$(pwd)/.venv/bin/python"
 
 # 或先存入变量再复用（PY 不覆盖构建树已有的缓存）
-PY=/home/redrocker/miniconda3/bin/python
+PY=<path/to/python>
 cmake -S proxy -B proxy/build -DBUILD_TESTING=ON -DPython3_EXECUTABLE="$PY"
 ```
 
 `-DBUILD_TESTING=OFF` 的构建不解析测试解释器，也不做这项校验。
 
-### conda base 的入口（conda 不在 PATH、CONDA_PREFIX 未设置）
+### 标准虚拟环境与可选 conda 环境
 
-本机 conda 装在 `/home/redrocker/miniconda3`，但默认 shell 里 `conda` 不在 `PATH`、`CONDA_PREFIX` 未设置，`python3` 落到 `/usr/bin/python3`（缺 `flask`/`jinja2`）。带测试依赖的是 conda base 的解释器，它只能通过绝对路径访问：
+推荐在仓库根目录创建虚拟环境并安装开发依赖：
 
 ```bash
-# 直接解释器（configure 的 -DPython3_EXECUTABLE / PY 用它）
-/home/redrocker/miniconda3/bin/python -m pytest app/tests -q
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m pytest app/tests -q
 
-# 或让 conda 自己进 base 环境（不需要 activate、不需要修改 PATH）
-/home/redrocker/miniconda3/bin/conda run -n base python -m pytest app/tests -q
+# 验证 configure 期缺依赖拦截门禁
+.venv/bin/python scripts/check_python_env.py . --only guard
 ```
 
-两条命令在 `PATH=/usr/bin:/bin`、`CONDA_PREFIX` 已清除的环境里同样成立，`scripts/check_python_env.py` 的 conda-base 断言验证的正是这一点（该脚本同时断言缺依赖的解释器在 configure 期被拒）。conda 前缀由 configure 选中的解释器推导（`<prefix>/bin/conda` + `<prefix>/conda-meta` 同时存在），也可以 `--conda-prefix` 显式给出，脚本里没有写死路径。
+若使用 conda 环境（包括 `conda` 不在 `PATH`、`CONDA_PREFIX` 未设置的场景），可通过绝对路径直接调用或使用 `conda run`：
+
+```bash
+# 直接调用解释器（configure 的 -DPython3_EXECUTABLE / PY 同样适用）
+<conda-prefix>/bin/python -m pytest app/tests -q
+
+# 通过 conda run 进入目标环境（无需提前 activate 或修改 PATH）
+<conda-prefix>/bin/conda run -n <env> python -m pytest app/tests -q
+
+# 同时验证 configure 门禁与无 PATH 场景下的 conda 入口
+<conda-prefix>/bin/python scripts/check_python_env.py . --conda-prefix <conda-prefix>
+```
+
+`scripts/check_python_env.py` 会从所给解释器自动推导 conda 前缀（存在 `<prefix>/bin/conda` 与 `<prefix>/conda-meta` 时），也支持通过 `--conda-prefix` 显式传入；在标准 venv 环境中只需传入 `--only guard` 校验 configure 期依赖拦截。
 
 ### 泄漏门禁：ResourceWarning 与释放期审计
 
@@ -213,7 +229,7 @@ filterwarnings =
 这套过滤器覆盖的是"测试执行期（含下一个用例 setup 时收集的 unraisable）"发生的泄漏。**不覆盖**解释器退出时仍然存活的连接：这类连接不产生 unraisable，也不会进入 pytest 的告警统计。因此泄漏审计另有一条与告警无关的确定性门禁：
 
 ```bash
-/home/redrocker/miniconda3/bin/python scripts/check_sqlite_leaks.py .
+.venv/bin/python scripts/check_sqlite_leaks.py .
 ```
 
 它在一次 pytest 会话里把 `sqlite3.connect` 接到一个受审计的子类上：每次连接记录创建位置，`close()` 计数，终结器发现"释放但未关闭"立刻记账，会话结束时再 `gc.collect()` 并扫描仍然存活的连接。输出一行汇总，泄漏时逐条打印创建位置：
@@ -239,8 +255,8 @@ chmod -R u+w proxy/build/Testing/Temporary
 两条门禁分别固定上述行为：
 
 ```bash
-/home/redrocker/miniconda3/bin/python scripts/check_readonly_pytest_tree.py .
-/home/redrocker/miniconda3/bin/python scripts/check_ctest_readonly_recovery.py
+.venv/bin/python scripts/check_readonly_pytest_tree.py .
+.venv/bin/python scripts/check_ctest_readonly_recovery.py
 ```
 
 前者要求"可写副本必须出现 `__pycache__` 且 `-p no:cacheprovider` 生效（0 个 `.pytest_cache`）"，再要求"只读副本套件通过且零落盘"；后者在一个临时最小工程上要求"可写构建树 ctest 通过 → 整树只读 ctest exit 8 且不执行测试 → 只放开 `Testing/Temporary` 后恢复通过"，并断言 `--output-log` 在只读树上仍然 exit 8。
@@ -271,7 +287,7 @@ chmod -R u+w proxy/build/Testing/Temporary
 选择边界：需要定位单个模块时，用 discover 模式参数直接跑，不需要改注册：
 
 ```bash
-/home/redrocker/miniconda3/bin/python -m unittest discover -s app/tests -t . \
+.venv/bin/python -m unittest discover -s app/tests -t . \
     -p "test_reset_driven_billing.py"
 ```
 
@@ -284,7 +300,7 @@ maintenance 的唤醒 socket 走 AF_UNIX，内核 `sun_path` 为 108 字节且�
 数据目录（或 `TMPDIR`）过长时，把两者之一移到短路径即可；测试环境用短 `TMPDIR`（例如 `TMPDIR=/tmp/tb-fix`）。门禁：
 
 ```bash
-/home/redrocker/miniconda3/bin/python scripts/check_maintenance_socket_path.py .
+.venv/bin/python scripts/check_maintenance_socket_path.py .
 ```
 
 它用短路径断言能正常 bind 且权限为 `0o600`，用 173 字节路径断言报错包含长度、上限与路径。
@@ -322,7 +338,7 @@ git -C <vibe-usage-repo> diff 9e376a3..HEAD -- src/parsers
 - **核心设计约定**：
   1. **路由档位命名空间隔离**：`qoder-*`、`codebuddy-*`、`droid-*` 等将本地路由档位（如 `auto`, `default`, `fast` 等）命名空间化，防止与上游公开定价模型产生价格误碰撞；
   2. **防静默变空哨兵**：外部接口或格式变更可能导致误读为 0 Token。`cursor`（表头缺少 Date/Model/Token 列时）与 `grok`（报告有轮次但未读出用量时）实施格式哨兵拦截，返回 `skipped=True` 与报警日志，防止增量同步清空正常用量；
-  3. **测试环境约定**：测试与回归验证必须在 `conda base` 环境中执行（`conda run -n base pytest app/tests`）；
+  3. **测试环境约定**：在安装好 `.[dev]` 依赖的虚拟环境中执行测试与回归验证（例如 `.venv/bin/python -m pytest app/tests`）；
   4. **Token 桶口径**：落库的 `prompt_tokens` 含缓存桶（未命中输入 + cache-write + cache-read），`total_tokens = prompt_tokens + completion_tokens`。适配器把源数据的 cache-write 折进 `input_tokens`，cache-read 交给 IR 叠加；只有源数据的 input 本身已含 cache-read（如 `codex`）才传 `input_includes_cache=True`。否则 `prompt_tokens` 会小于 `cache_read_tokens`，dashboard 存档 `daily_model_usage` 的 `cache_read_tokens <= input_tokens` 约束会拒绝该聚合行，并让整批导出回滚。
 
 本轮审计按以下类别校正适配器语义（与当前实现一致）：
@@ -335,7 +351,7 @@ git -C <vibe-usage-repo> diff 9e376a3..HEAD -- src/parsers
 
 ## 前端
 
-SPA 是 `templates/index.html` + `static/js/` 下的模块,hash 路由,`app.js` 维护页面注册表。ECharts 5.5.0 走 CDN。
+SPA 是 `templates/index.html` + `static/js/` 下的模块，使用 hash 路由，由 `app.js` 维护页面注册表。图表库 ECharts 5.5.0 与 echarts-gl 2.0.8 从 jsDelivr CDN 加载，并配置 SRI 完整性校验（`integrity` 与 `crossorigin="anonymous"`）；升级版本时须同步更新对应的 SHA-384 哈希。
 
 - `utils.js`:UTC 时间戳到浏览器当地时间的显示、当地日期筛选、UTC/当地分钟换算、`fmtNum`、`esc`,最先加载。
 - `api.js`:fetch 封装 + 各 API 包装。
@@ -381,7 +397,7 @@ Agent 订阅的实时配置（订阅、实例、价格事件、绑定）与历�
 - **时间存 UTC,显示浏览器当地时间。** 库内 `datetime('now')` 和请求时间存 UTC;前端通过 `Date` 的本机时区显示时间戳,并把当地日期筛选转换为 UTC 范围。峰谷档位边界按 UTC+0 分钟存储,电脑时区变化只改变显示。订阅起始日是 UTC 日期锚点,前端使用可逆的当地日期映射,避免换时区后原样保存改动账期。
 - **计费写时固化。** 改价、换序不回溯 `request_log.api_cost`,见 [billing-pricing.md](billing-pricing.md)。
 - **request_log 明细不上传。** 普通用户配置和本地代理密钥上传到配置云端文件；上游 API Key 明文与 WebDAV 密码只保存在本机。用量和账单分别使用 `sync_state.last_exported_log_id` 与 `sync_state.last_exported_billing_event_id`，拉取-导出-上传是完整事务(失败回滚),见 [sync.md](sync.md)。
-- **Python 无依赖清单。** 只有 flask、requests 两个第三方包,启动脚本在缺 flask 时自动 pip 安装。
+- **Python 依赖管理。** Python 依赖统一声明在 `pyproject.toml`（核心依赖 `flask`、`requests`，可选依赖 `zstd`，开发依赖 `dev` 包含 `pytest`）。`start.sh` 启动时会检测具备 `flask` 与 `requests` 的 Python 解释器，可通过环境变量 `TB_PYTHON_BIN` 显式指定绝对路径。
 - **数据库路径与 schema 目录的推导约定**:`data/token-board.db` /
   `data/dashboard.db` → `<仓库>/schema/`；Python coordinator 再选择
   `token-board|dashboard/v<major>`。C++ 只校验已准备好的 Proxy V2 数据库。
